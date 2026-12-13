@@ -16,7 +16,7 @@ Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output
                        [--channels <channels>] [--threads <numThreads>] [--epochs <maxEpochs>]
                        [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
                        [--lr <learningRate>] [--lr-decay <decay>] [--init <model.nam>]
-                       [--metadata <key=value>]...
+                       [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                  shows help message and exits
@@ -51,6 +51,10 @@ Optional arguments:
                               It must be an A2 model with the same channel count and activation
                               (from a packed model, the submodel with that channel count is
                               used)
+  --stop-file <path>          Stop training after the epoch in which this file appears, as with
+                              ctrl-c (keeping the best epoch so far, and writing the model). The
+                              file is removed when it's used, and must not exist at the start.
+                              For stopping runs that have no console to press ctrl-c in
   -m, --metadata <key=value>  Add a key=value string to the model's metadata. Can be given more
                               than once, e.g.:
                                   -m name="Boss SD-1" -m modeled_by=Mike

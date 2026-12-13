@@ -127,7 +127,8 @@ public:
 		ActivationBackward(numSamplesOut - headOutputSize, headOutputSize, dHeadOutput, dActivationOut.Slice(numSamplesOut - headOutputSize, headOutputSize));
 		dActivationOut.Slice(0, numSamplesOut - headOutputSize).SetZero();	// Zero the samples we didn't touch
 
-		conditionMixIn.BackwardNoDInput(condition.Slice(offset, numSamplesOut), dActivationOut);
+		size_t conditionOffset = condition.GetNumCols() - numSamplesOut;
+		conditionMixIn.BackwardNoDInput(condition.Slice(conditionOffset, numSamplesOut), dActivationOut);
 
 		conv.Backward(input, dActivationOut, dInput);
 
