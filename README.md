@@ -76,6 +76,8 @@ If an epoch has a new low ESR, you will see a "*" at the end of the line. This m
 
 To end training early while still producing a model, hit "Ctrl-C". This will stop training after the current epoch ends, keeping the best epoch so far. When training a packed model, any remaining model sizes are skipped, and the models trained so far are written: a packed model if there are two or more, otherwise a single model. Hitting "Ctrl-C" again before training has stopped will immediately abort training - but will **not** create a model.
 
+When there's no console to press Ctrl-C in (for example, a run started in the background or by a script), give a stop file with `--stop-file <path>`. Creating that file stops training after the current epoch, the same way as Ctrl-C. The file is removed when it's used, and must not exist when training starts.
+
 ### Packed models
 
 When `-c` is given a comma-separated list of channel counts (the default is `3,8`), a model of each size is trained, smallest first, and they are written as one "SlimmableContainer" .nam file. Players that support packed models pick one of the models with a size or quality setting: with two models, a setting below 0.5 uses the smaller model and anything above that uses the larger one. Older players that don't support packed models can't load these files, so use a single channel count (such as `-c 8`) for those.

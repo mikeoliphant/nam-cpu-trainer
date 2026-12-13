@@ -85,10 +85,28 @@ void SignalHandler(int sigNum)
 	}
 }
 
+// --stop-file: when this file appears, training stops after the current epoch, as with ctrl-c
+static std::filesystem::path stopFile;
+
 bool EpochCallback(size_t epoch, double loss)
 {
 	(void)epoch;
 	(void)loss;
+
+	if (!stopFile.empty() && (keepRunning == 1))
+	{
+		std::error_code error;
+
+		if (std::filesystem::exists(stopFile, error))
+		{
+			std::cout << std::endl << "Found the stop file: stopping (keeping the best epoch so far, and skipping any remaining model sizes)." << std::endl;
+
+			// Removed so it doesn't stop the next run
+			std::filesystem::remove(stopFile, error);
+
+			keepRunning = 0;
+		}
+	}
 
 	return (keepRunning == 1);
 }
@@ -1109,6 +1127,11 @@ int main(int argc, char* argv[])
 		.metavar("<model.nam>")
 		.help(WrapHelp("Start training from this model's weights instead of random ones. It must be an A2 model with the same channel count and activation (from a packed model, the submodel with that channel count is used)"));
 
+	program.add_argument("--stop-file")
+		.nargs(1)
+		.metavar("<path>")
+		.help(WrapHelp("Stop training after the epoch in which this file appears, as with ctrl-c (keeping the best epoch so far, and writing the model). The file is removed when it's used, and must not exist at the start. For stopping runs that have no console to press ctrl-c in"));
+
 	program.add_argument("-m", "--metadata")
 		.append()
 		.metavar("<key=value>")
@@ -1246,6 +1269,20 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	if (program.is_used("--stop-file"))
+	{
+		stopFile = std::filesystem::path(program.get("--stop-file"));
+
+		std::error_code error;
+
+		if (std::filesystem::exists(stopFile, error))
+		{
+			std::cerr << std::endl << "Invalid --stop-file: " << PathToUtf8(stopFile) << " already exists (delete it first)" << std::endl;
+
+			return 1;
+		}
+	}
+
 	const bool packed = (channelSizes.size() > 1);
 
 	std::string channelList;
@@ -1259,6 +1296,9 @@ int main(int argc, char* argv[])
 
 	if (initSource)
 		std::cout << "Initial weights: " << initSource->Name << std::endl;
+
+	if (!stopFile.empty())
+		std::cout << "Stop file: " << PathToUtf8(stopFile) << " (create it to stop training after the current epoch)" << std::endl;
 
 	for (const auto& [key, value] : userMetadata)
 		std::cout << "Metadata: " << key << " = " << value << std::endl;
