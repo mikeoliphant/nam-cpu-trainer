@@ -462,7 +462,7 @@ struct WavData
 // Trains one model and returns its .nam JSON, or nothing if training failed. Training starts from initSource's model if
 // given, otherwise from random weights.
 template <typename ModelTrainer>
-std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
+std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
 {
 	using ModelType = std::remove_reference_t<decltype(trainer.GetModel())>;
 
@@ -571,6 +571,8 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 
 	trainer.SetLoss(lossSpec);
 	trainer.SetMaxEpochs(maxEpochs);
+	trainer.SetLearningRate(learningRate);
+	trainer.SetLearningRateDecay(learningRateDecay);
 	trainer.SetEpochCallback(EpochCallback);
 	trainer.TrainModel(trainInput, targetData + startOffset, trainFrames, inData + verifyOffset - frameDelay, targetData + verifyOffset, verifyFrames - frameDelay);
 
@@ -684,12 +686,14 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 }
 
 // Keeps the compiler happy
-std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
+std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
 {
 	(void)trainer;
 	(void)inWavePath;
 	(void)targetWavePath;
 	(void)maxEpochs;
+	(void)learningRate;
+	(void)learningRateDecay;
 	(void)numChannels;
 	(void)inputNoiseDb;
 	(void)noiseRand;
@@ -1086,6 +1090,20 @@ int main(int argc, char* argv[])
 		.metavar("<lossSpec>")
 		.help(WrapHelp(LossHelp(), "[default: \"mse:1,mrstft:0.0005\"]"));
 
+	program.add_argument("--lr")
+		.default_value(0.004f)
+		.nargs(1, 1)
+		.metavar("<learningRate>")
+		.help(WrapHelp("Starting learning rate (see --lr-decay). A lower rate (e.g. 0.001) can suit --init, which otherwise starts training with large steps that can move it away from a good starting model", "[default: 0.004]"))
+		.scan<'g', float>();
+
+	program.add_argument("--lr-decay")
+		.default_value(0.993f)
+		.nargs(1, 1)
+		.metavar("<decay>")
+		.help(WrapHelp("Factor the learning rate is multiplied by after each epoch, greater than 0 and at most 1 (1 keeps it constant)", "[default: 0.993]"))
+		.scan<'g', float>();
+
 	program.add_argument("--init")
 		.nargs(1)
 		.metavar("<model.nam>")
@@ -1148,6 +1166,24 @@ int main(int argc, char* argv[])
 	size_t numThreads = program.is_used("--threads") ? (size_t)program.get<int>("--threads") : 0;
 
 	size_t maxEpochs = ((size_t)program.get<int>("--epochs"));
+
+	const float learningRate = program.get<float>("--lr");
+
+	if (!(learningRate > 0) || !std::isfinite(learningRate))
+	{
+		std::cerr << std::endl << "Invalid --lr: " << learningRate << " should be a positive number" << std::endl;
+
+		return 1;
+	}
+
+	const float learningRateDecay = program.get<float>("--lr-decay");
+
+	if (!(learningRateDecay > 0) || !(learningRateDecay <= 1))
+	{
+		std::cerr << std::endl << "Invalid --lr-decay: " << learningRateDecay << " should be greater than 0 and at most 1" << std::endl;
+
+		return 1;
+	}
 
 	// Always use an explicit seed, so it can be recorded in the model and the run reproduced
 	unsigned int seed = program.is_used("--rand") ? (unsigned int)program.get<int>("--rand") : std::random_device{}();
@@ -1259,7 +1295,7 @@ int main(int argc, char* argv[])
 
 		std::visit([&](auto& modelTrainer)
 		{
-			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr);
+			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr);
 
 		}, modelTrainerObj);
 

@@ -15,7 +15,8 @@ CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (no
 Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output.wav>
                        [--channels <channels>] [--threads <numThreads>] [--epochs <maxEpochs>]
                        [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
-                       [--init <model.nam>] [--metadata <key=value>]...
+                       [--lr <learningRate>] [--lr-decay <decay>] [--init <model.nam>]
+                       [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                  shows help message and exits
@@ -40,6 +41,12 @@ Optional arguments:
                                   mrstft - multi-resolution STFT (sc = spectral convergence
                                     weight, logmag = log-magnitude weight)
                                     defaults: sc=0 logmag=1 [default: "mse:1,mrstft:0.0005"]
+  --lr <learningRate>         Starting learning rate (see --lr-decay). A lower rate (e.g. 0.001)
+                              can suit --init, which otherwise starts training with large steps
+                              that can move it away from a good starting model [default: 0.004]
+  --lr-decay <decay>          Factor the learning rate is multiplied by after each epoch,
+                              greater than 0 and at most 1 (1 keeps it constant)
+                                [default: 0.993]
   --init <model.nam>          Start training from this model's weights instead of random ones.
                               It must be an A2 model with the same channel count and activation
                               (from a packed model, the submodel with that channel count is
@@ -101,7 +108,11 @@ nam-cpu-trainer -i input.wav -o output.wav -c 3 -e 50 --init base.nam
 
 The model must be an A2 model with the same channel count and activation as the one being trained. For a packed model (`-c 3,8`), the `--init` file must be a packed model with a submodel of each size, and each size starts from its matching submodel. The file is checked against every size before training starts.
 
-The learning rate schedule and optimizer state start fresh, as for random weights, so the first epoch or two can be a little worse than the starting model while the optimizer settles.
+The optimizer state starts fresh, and the default learning rate (0.004) is meant for random weights, so its large first steps can make the first epoch or two worse than the starting model. A lower learning rate avoids this, for example:
+
+```
+nam-cpu-trainer -i input.wav -o output.wav -c 3 -e 50 --init base.nam --lr 0.001
+```
 
 The target is normalized for training (see [Reproducibility](#reproducibility)). If the `--init` model was trained by nam-cpu-trainer, it starts at the normalized level it was trained at, so it starts at the right level for any capture. For other models, which don't record their normalization, the output level is kept as it is, relative to the capture.
 
