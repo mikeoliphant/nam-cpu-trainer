@@ -322,6 +322,135 @@ struct TrainedModel
 	double Loudness = 0;
 };
 
+// Starting weights from an --init model, for one channel count
+struct InitModel
+{
+	std::vector<float> Weights;	// in the trainer's weight order, without the trailing head_scale
+	double HeadScale = 0;
+	std::optional<double> TargetScale;	// the target normalization scale it was trained with, if nam-cpu-trainer wrote it
+};
+
+template <int... values>
+static std::vector<int> SequenceToVector(std::integer_sequence<int, values...>)
+{
+	return { values... };
+}
+
+// A path as UTF-8 (path::string() is in the system code page on Windows)
+static std::string PathToUtf8(const std::filesystem::path& path)
+{
+	std::u8string utf8 = path.u8string();
+
+	return std::string(utf8.begin(), utf8.end());
+}
+
+// The starting weights for a model with numChannels channels and numWeights weights, from a parsed .nam file: a plain
+// A2 model, or a packed one with a submodel of that size. ActivationJson is the trainer's activation entry. Throws
+// std::invalid_argument with a readable message if the file doesn't hold a matching model.
+static InitModel LoadInitModel(const nlohmann::json& file, size_t numChannels, size_t numWeights, std::string_view activationJson)
+{
+	const nlohmann::json* model = &file;
+
+	if (file.value("architecture", "") == "SlimmableContainer")
+	{
+		model = nullptr;
+
+		for (const nlohmann::json& submodel : file.at("config").at("submodels"))
+		{
+			const nlohmann::json& candidate = submodel.at("model");
+			const nlohmann::json& layers = candidate.at("config").at("layers");
+
+			if (!layers.empty() && (layers[0].value("channels", (size_t)0) == numChannels))
+			{
+				model = &candidate;
+
+				break;
+			}
+		}
+
+		if (model == nullptr)
+			throw std::invalid_argument(std::format("the packed model has no {} channel submodel", numChannels));
+	}
+
+	if (model->value("architecture", "") != "WaveNet")
+		throw std::invalid_argument("not a WaveNet (A2) model");
+
+	if (model->contains("sample_rate") && (model->at("sample_rate").get<double>() != 48000.0))
+		throw std::invalid_argument(std::format("sample rate is {}, not 48000", model->at("sample_rate").get<double>()));
+
+	const nlohmann::json& layers = model->at("config").at("layers");
+
+	if (layers.size() != 1)
+		throw std::invalid_argument(std::format("has {} layer arrays, A2 has 1", layers.size()));
+
+	const nlohmann::json& layer = layers[0];
+	const size_t channels = layer.at("channels").get<size_t>();
+
+	if (channels != numChannels)
+		throw std::invalid_argument(std::format("has {} channels, training {}", channels, numChannels));
+
+	if (layer.at("kernel_sizes").get<std::vector<int>>() != SequenceToVector(A2KernelSizes{}))
+		throw std::invalid_argument("kernel sizes don't match A2");
+
+	if (layer.at("dilations").get<std::vector<int>>() != SequenceToVector(A2Dilations{}))
+		throw std::invalid_argument("dilations don't match A2");
+
+	const nlohmann::json expectedActivation = nlohmann::json::parse(activationJson);
+
+	for (const nlohmann::json& activation : layer.at("activation"))
+	{
+		if (activation != expectedActivation)
+			throw std::invalid_argument(std::format("activation is {}, training {}", activation.dump(), expectedActivation.dump()));
+	}
+
+	if (layer.contains("gating_mode"))
+	{
+		for (const nlohmann::json& gating : layer.at("gating_mode"))
+		{
+			if (gating != "none")
+				throw std::invalid_argument("uses gating, which A2 doesn't");
+		}
+	}
+
+	std::vector<float> weights = model->at("weights").get<std::vector<float>>();
+
+	// The .nam weights end with the head scale
+	if (weights.size() != (numWeights + 1))
+		throw std::invalid_argument(std::format("has {} weights, a {} channel A2 model has {}", weights.size(), numChannels, numWeights + 1));
+
+	InitModel init;
+
+	init.HeadScale = weights.back();
+
+	weights.pop_back();
+	init.Weights = std::move(weights);
+
+	if ((init.HeadScale == 0) || !std::isfinite(init.HeadScale))
+		throw std::invalid_argument(std::format("head scale {} isn't usable", init.HeadScale));
+
+	if (model->contains("metadata"))
+	{
+		const nlohmann::json& metadata = model->at("metadata");
+
+		if (metadata.contains("nam_cpu_trainer") && metadata.at("nam_cpu_trainer").contains("target_normalization"))
+		{
+			double targetScale = metadata.at("nam_cpu_trainer").at("target_normalization").at("scale").get<double>();
+
+			if ((targetScale > 0) && std::isfinite(targetScale))
+				init.TargetScale = targetScale;
+		}
+	}
+
+	return init;
+}
+
+// The --init model: its parsed .nam file, and its file name (UTF-8), for messages and the metadata
+struct InitSource
+{
+	std::string Name;
+	nlohmann::json File;
+};
+
 // Owns a buffer from drwav, freeing it when done
 struct WavData
 {
@@ -330,10 +459,13 @@ struct WavData
 	~WavData() { drwav_free(Data, nullptr); }
 };
 
-// Trains one model and returns its .nam JSON, or nothing if training failed
+// Trains one model and returns its .nam JSON, or nothing if training failed. Training starts from initSource's model if
+// given, otherwise from random weights.
 template <typename ModelTrainer>
-std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed)
+std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
 {
+	using ModelType = std::remove_reference_t<decltype(trainer.GetModel())>;
+
 	unsigned int channels;
 	unsigned int sampleRate;
 	drwav_uint64 numFrames;
@@ -362,7 +494,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 
 	size_t verifyOffset = (size_t)numFrames - verifyFrames;
 
-	std::cout << "Activation: " << std::remove_reference_t<decltype(trainer.GetModel())>::ActivationJson << std::endl;
+	std::cout << "Activation: " << ModelType::ActivationJson << std::endl;
 
 	float* trainInput = inData + startOffset - frameDelay;
 	size_t trainFrames = (size_t)numFrames - verifyFrames - startOffset - frameDelay;
@@ -405,6 +537,36 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	for (size_t i = 0; i < (size_t)numFrames; i++)
 	{
 		targetData[i] = (float)(targetData[i] * targetScale);
+	}
+
+	if (initSource)
+	{
+		InitModel init;
+
+		try
+		{
+			init = LoadInitModel(initSource->File, numChannels, trainer.GetModel().GetNumWeights(), ModelType::ActivationJson);
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << "Can't start from " << initSource->Name << ": " << e.what() << std::endl;
+
+			return std::nullopt;
+		}
+
+		// Training uses a fixed head scale against the normalized target, so the head weights are scaled to make the
+		// starting model's output match the --init model's: at the normalized level it was trained at, if nam-cpu-trainer
+		// wrote it (making the scale 1), otherwise at its real level, normalized the same way as this capture's target
+		const double headWeightScale = init.HeadScale * init.TargetScale.value_or(targetScale) / trainer.GetModel().GetHeadScale();
+
+		for (size_t i = init.Weights.size() - ModelType::NumHeadWeights; i < init.Weights.size(); i++)
+		{
+			init.Weights[i] = (float)(init.Weights[i] * headWeightScale);
+		}
+
+		std::cout << "Starting from " << initSource->Name << " (head weights scaled by " << std::format("{:.6f}", headWeightScale) << ")" << std::endl;
+
+		trainer.SetInitialWeights(std::move(init.Weights));
 	}
 
 	trainer.SetLoss(lossSpec);
@@ -455,8 +617,6 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	std::string dateStr = CurrentDateJson();
 
 	// One "activation" entry per layer, from the model's activation type
-	using ModelType = std::remove_reference_t<decltype(trainer.GetModel())>;
-
 	std::string activationStr;
 
 	for (size_t i = 0; i < ModelType::NumLayers; i++)
@@ -473,6 +633,10 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	trainerInfo["version"] = NCT_VERSION_STRING;
 	trainerInfo["loss"] = FormatLossSpec(trainer.GetLossSpec());
 	trainerInfo["seed"] = seed;
+
+	if (initSource)
+		trainerInfo["init"] = initSource->Name;
+
 	trainerInfo["threads"] = trainer.GetNumThreads();
 	trainerInfo["epochs"] = { { "requested", trainer.GetMaxEpochs() }, { "completed", trainer.GetEpochsCompleted() }, { "best", trainer.GetBestEpoch() } };
 	trainerInfo["validation_esr"] = bestLoss;
@@ -520,7 +684,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 }
 
 // Keeps the compiler happy
-std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed)
+std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
 {
 	(void)trainer;
 	(void)inWavePath;
@@ -531,6 +695,7 @@ std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesys
 	(void)noiseRand;
 	(void)lossSpec;
 	(void)seed;
+	(void)initSource;
 
 	return std::nullopt;
 }
@@ -553,7 +718,7 @@ static std::string IndentJson(std::string json, const std::string& indent)
 // A packed ("SlimmableContainer") .nam file holding the models, smallest first. A player picks the first model whose
 // max_value is above its size setting (0 to 1), so the thresholds are spread evenly, with the largest model at 1.0.
 // The top-level loudness is the largest model's.
-static std::string PackedModelJson(const std::vector<TrainedModel>& models, const MetadataPairs& userMetadata, const LossSpec& lossSpec, unsigned int seed)
+static std::string PackedModelJson(const std::vector<TrainedModel>& models, const MetadataPairs& userMetadata, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
 {
 	std::string submodels;
 
@@ -579,6 +744,9 @@ static std::string PackedModelJson(const std::vector<TrainedModel>& models, cons
 	trainerInfo["version"] = NCT_VERSION_STRING;
 	trainerInfo["loss"] = FormatLossSpec(lossSpec);
 	trainerInfo["seed"] = seed;
+
+	if (initSource)
+		trainerInfo["init"] = initSource->Name;
 
 	for (const TrainedModel& model : models)
 		trainerInfo["channels"].push_back(model.Channels);
@@ -609,7 +777,40 @@ static std::string PackedModelJson(const std::vector<TrainedModel>& models, cons
 
 // Activation used for training: LeakyReLUT (standard A2) or FastTanhT (smooth, avoids zippering; exported as "Fasttanh")
 template <int Channels>
-using A2Backprop = ModelTrainerT<float, A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations, LeakyReLUT>>;
+using A2Model = A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations, LeakyReLUT>;
+
+template <int Channels>
+using A2Backprop = ModelTrainerT<float, A2Model<Channels>>;
+
+// Throws std::invalid_argument if the --init file has no usable model for this channel count
+template <int Channels>
+static void CheckInitModel(const nlohmann::json& file)
+{
+	auto model = std::make_unique<A2Model<Channels>>();
+
+	LoadInitModel(file, Channels, model->GetNumWeights(), A2Model<Channels>::ActivationJson);
+}
+
+// Checks the --init file against a channel count, so a bad file is reported before any training. Throws
+// std::invalid_argument if it has no usable model for it.
+static void CheckInitModel(const nlohmann::json& file, size_t numChannels)
+{
+	switch (numChannels)
+	{
+		case 1:
+			return CheckInitModel<1>(file);
+		case 2:
+			return CheckInitModel<2>(file);
+		case 3:
+			return CheckInitModel<3>(file);
+		case 4:
+			return CheckInitModel<4>(file);
+		case 8:
+			return CheckInitModel<8>(file);
+		case 16:
+			return CheckInitModel<16>(file);
+	}
+}
 
 using A2Types = std::variant<std::nullptr_t, A2Backprop<1>, A2Backprop<2>, A2Backprop<3>, A2Backprop<4>, A2Backprop<8>, A2Backprop<16>>;
 
@@ -885,6 +1086,11 @@ int main(int argc, char* argv[])
 		.metavar("<lossSpec>")
 		.help(WrapHelp(LossHelp(), "[default: \"mse:1,mrstft:0.0005\"]"));
 
+	program.add_argument("--init")
+		.nargs(1)
+		.metavar("<model.nam>")
+		.help(WrapHelp("Start training from this model's weights instead of random ones. It must be an A2 model with the same channel count and activation (from a packed model, the submodel with that channel count is used)"));
+
 	program.add_argument("-m", "--metadata")
 		.append()
 		.metavar("<key=value>")
@@ -973,6 +1179,37 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
+	std::optional<InitSource> initSource;
+
+	if (program.is_used("--init"))
+	{
+		std::filesystem::path initPath = program.get("--init");
+
+		initSource.emplace();
+		initSource->Name = PathToUtf8(initPath.filename());
+
+		try
+		{
+			std::ifstream initStream(initPath, std::ifstream::binary);
+
+			if (!initStream)
+				throw std::runtime_error("couldn't open the file");
+
+			initStream >> initSource->File;
+
+			for (size_t numChannels : channelSizes)
+			{
+				CheckInitModel(initSource->File, numChannels);
+			}
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << std::endl << "Invalid --init: " << PathToUtf8(initPath) << ": " << e.what() << std::endl;
+
+			return 1;
+		}
+	}
+
 	const bool packed = (channelSizes.size() > 1);
 
 	std::string channelList;
@@ -983,6 +1220,9 @@ int main(int argc, char* argv[])
 	std::cout << "Training NAM A2 with " << channelList << " channels" << (packed ? " (packed into one model)" : "") << std::endl;
 	std::cout << "Loss: " << FormatLossSpec(lossSpec) << std::endl;
 	std::cout << "Random seed: " << seed << std::endl;
+
+	if (initSource)
+		std::cout << "Initial weights: " << initSource->Name << std::endl;
 
 	for (const auto& [key, value] : userMetadata)
 		std::cout << "Metadata: " << key << " = " << value << std::endl;
@@ -1019,7 +1259,7 @@ int main(int argc, char* argv[])
 
 		std::visit([&](auto& modelTrainer)
 		{
-			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, numChannels, inputNoiseDb, noiseRand, lossSpec, seed);
+			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr);
 
 		}, modelTrainerObj);
 
@@ -1038,7 +1278,7 @@ int main(int argc, char* argv[])
 
 	if (models.size() > 1)
 	{
-		modelJson = PackedModelJson(models, userMetadata, lossSpec, seed);
+		modelJson = PackedModelJson(models, userMetadata, lossSpec, seed, initSource ? &*initSource : nullptr);
 	}
 	else
 	{

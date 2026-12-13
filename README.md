@@ -15,7 +15,7 @@ CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (no
 Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output.wav>
                        [--channels <channels>] [--threads <numThreads>] [--epochs <maxEpochs>]
                        [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
-                       [--metadata <key=value>]...
+                       [--init <model.nam>] [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                  shows help message and exits
@@ -40,6 +40,10 @@ Optional arguments:
                                   mrstft - multi-resolution STFT (sc = spectral convergence
                                     weight, logmag = log-magnitude weight)
                                     defaults: sc=0 logmag=1 [default: "mse:1,mrstft:0.0005"]
+  --init <model.nam>          Start training from this model's weights instead of random ones.
+                              It must be an A2 model with the same channel count and activation
+                              (from a packed model, the submodel with that channel count is
+                              used)
   -m, --metadata <key=value>  Add a key=value string to the model's metadata. Can be given more
                               than once, e.g.:
                                   -m name="Boss SD-1" -m modeled_by=Mike
@@ -87,6 +91,20 @@ By default, the MR-STFT loss uses only its log-magnitude part (`sc=0:logmag=1`).
 
 Whatever the training loss, the best epoch is always chosen by validation ESR.
 
+### Starting from an existing model
+
+By default, training starts from random weights. `--init` starts it from an existing model's weights instead, which can converge in far fewer epochs when the model is close to the capture (for example, a general-purpose base model, or a previous capture of similar gear):
+
+```
+nam-cpu-trainer -i input.wav -o output.wav -c 3 -e 50 --init base.nam
+```
+
+The model must be an A2 model with the same channel count and activation as the one being trained. For a packed model (`-c 3,8`), the `--init` file must be a packed model with a submodel of each size, and each size starts from its matching submodel. The file is checked against every size before training starts.
+
+The learning rate schedule and optimizer state start fresh, as for random weights, so the first epoch or two can be a little worse than the starting model while the optimizer settles.
+
+The target is normalized for training (see [Reproducibility](#reproducibility)). If the `--init` model was trained by nam-cpu-trainer, it starts at the normalized level it was trained at, so it starts at the right level for any capture. For other models, which don't record their normalization, the output level is kept as it is, relative to the capture.
+
 ### Model metadata
 
 Extra information can be added to the output .nam file's metadata with `-m key=value`, which can be repeated:
@@ -101,7 +119,7 @@ Values are stored as strings. NAM's standard metadata keys are `name`, `modeled_
 
 The random seed is printed at the start of training. Re-running with `-r <seed>` and the same other settings (including the number of threads) reproduces the same model.
 
-The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training/validation regions.
+The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training/validation regions.
 
 ## Functionality
 

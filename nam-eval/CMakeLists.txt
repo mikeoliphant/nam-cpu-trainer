@@ -14,5 +14,5 @@ target_include_directories(nam-eval SYSTEM PRIVATE ../deps/argparse/include/argp
 
 target_link_libraries(nam-eval PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,cpugrad>")
 
-source_group(nam-eval ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SOURCES})
+source_group(nam-eval FILES ${SOURCES})
 

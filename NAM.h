@@ -228,6 +228,12 @@ public:
 	// The per-layer "activation" entry for the .nam config
 	static constexpr std::string_view ActivationJson = NamActivationJson<ActivationType>::Value;
 
+	static constexpr int HeadKernelSize = 16;
+
+	// The head's weights and biases, the last ones in GetWeights() order. The head is linear, so scaling them scales
+	// the model's output.
+	static constexpr size_t NumHeadWeights = (InOutChannels * Channels * HeadKernelSize) + InOutChannels;
+
 	void Forward(const ChannelRowSpan<T, InOutChannels>& input, const ChannelRowSpan<T, InOutChannels>& output) override
 	{
 		assert(input.GetNumCols() == (output.GetNumCols() + GetReceptiveField()));
@@ -431,7 +437,7 @@ private:
 	ChannelBufferDynamic<T, Channels> dCurrentLayerOut;
 
 	ChannelBufferDynamic<T, Channels> headOutput;
-	Conv1DBackpropT<T, Channels, InOutChannels, 16, true, 1> oneByOne;
+	Conv1DBackpropT<T, Channels, InOutChannels, HeadKernelSize, true, 1> oneByOne;
 	ChannelBufferDynamic<T, Channels> dHeadRechannelOut;
 	float headScale = 0.01f;	// matches NAM's head_scale
 };
