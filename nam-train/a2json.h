@@ -8,7 +8,7 @@ constexpr std::string_view A2JsonData = R"(
   "metadata": {
     "date": {{DATE}},
     "loudness": {{LOUDNESS}},{{USER_METADATA}}
-    "nam_cpu_trainer": {{TRAINER_INFO}}
+    "{{TRAINER_KEY}}": {{TRAINER_INFO}}
   },
   "sample_rate": 48000.0,
   "architecture": "WaveNet",
@@ -101,7 +101,7 @@ constexpr std::string_view PackedJsonData = R"(
   "metadata": {
     "date": {{DATE}},
     "loudness": {{LOUDNESS}},{{USER_METADATA}}
-    "nam_cpu_trainer": {{TRAINER_INFO}}
+    "{{TRAINER_KEY}}": {{TRAINER_INFO}}
   },
   "sample_rate": 48000.0,
   "architecture": "SlimmableContainer",

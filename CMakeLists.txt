@@ -35,25 +35,22 @@ endif()
 set(BUILD_NAMCORE OFF CACHE BOOL "") 
 
 add_subdirectory(deps/cpugrad cpugrad)
+add_subdirectory(deps/AudioDecode AudioDecode)
+
+# The parts of nam-cpu-trainer that other trainers can use
+add_subdirectory(nam-train)
+
 add_subdirectory(nam-eval)
 
 set(SOURCES
-	NeuralCpuTrainer.cpp
-	NAM.h
-	a2json.h)
+	NeuralCpuTrainer.cpp)
 
 add_executable(nam-cpu-trainer ${SOURCES})
 
 target_compile_definitions(nam-cpu-trainer PRIVATE NCT_VERSION_STRING="${PROJECT_VERSION}")
 
-target_include_directories(nam-cpu-trainer PUBLIC deps/cpugrad/cpugrad)
-target_include_directories(nam-cpu-trainer PUBLIC deps/cpugrad/deps/AudioFFT)
-target_include_directories(nam-cpu-trainer SYSTEM PRIVATE deps/cpugrad/NeuralAudio/NeuralAudio)
-target_include_directories(nam-cpu-trainer SYSTEM PRIVATE deps/cpugrad/deps/NeuralAudio/deps/RTNeural/modules/Eigen)
-target_include_directories(nam-cpu-trainer SYSTEM PRIVATE deps/cpugrad/deps/NeuralAudio/deps/RTNeural/modules/json)
-target_include_directories(nam-cpu-trainer SYSTEM PRIVATE deps/dr_libs)
 target_include_directories(nam-cpu-trainer SYSTEM PRIVATE deps/argparse/include/argparse)
-target_link_libraries(nam-cpu-trainer PUBLIC cpugrad)
+target_link_libraries(nam-cpu-trainer PRIVATE nam-train)
 
 source_group(nam-cpu-trainer FILES ${SOURCES})
 

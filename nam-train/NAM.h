@@ -446,3 +446,11 @@ private:
 using A2KernelSizes = std::integer_sequence<int, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 15, 15, 6, 6, 6, 6, 6, 6, 6>;
 using A2Dilations = std::integer_sequence<int, 1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239>;
 
+// The A2 model as trained, by channel count. Activation: LeakyReLUT (standard A2), or FastTanhT (smooth, avoids
+// zippering; exported as "Fasttanh").
+template <int Channels>
+using A2Model = A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations, LeakyReLUT>;
+
+template <int Channels>
+using A2Trainer = ModelTrainerT<float, A2Model<Channels>>;
+

@@ -6,9 +6,8 @@
 #include <vector>
 
 #include "NeuralModel.h"
-#define DR_WAV_IMPLEMENTATION
-#include "dr_wav.h"
 #include "argparse.hpp"
+#include "Audio.h"
 #include "Loss.h"
 #include "MrStft.h"
 
@@ -106,23 +105,33 @@ int main(int argc, char* argv[])
 	std::filesystem::path inputPath = program.get("--input");
 	std::filesystem::path capturePath = program.get("--output");
 
-	unsigned int channels;
-	unsigned int sampleRate;
-	drwav_uint64 numFrames;
+	std::vector<float> inData;
+	std::vector<float> targetData;
 
-	float* inData = drwav_open_file_and_read_pcm_frames_f32(inputPath.string().c_str(), &channels, &sampleRate, &numFrames, nullptr);
-	float* targetData = drwav_open_file_and_read_pcm_frames_f32(capturePath.string().c_str(), &channels, &sampleRate, &numFrames, nullptr);
-
-	if ((inData == nullptr) || (targetData == nullptr))
+	try
 	{
-		std::cerr << "Couldn't read " << ((inData == nullptr) ? inputPath : capturePath).string() << std::endl;
+		inData = namtrain::LoadMonoAudio(inputPath);
+		targetData = namtrain::LoadMonoAudio(capturePath);
+	}
+	catch (const std::exception& e)
+	{
+		std::cerr << e.what() << std::endl;
 
 		return 1;
 	}
 
+	size_t numFrames = targetData.size();
+
 	size_t verifyFrames = 48000 * 9;
 
-	size_t verifyOffset = (size_t)numFrames - verifyFrames;
+	if ((inData.size() < numFrames) || (numFrames < verifyFrames))
+	{
+		std::cerr << "The input must be at least as long as the output, which must be at least 9 s long" << std::endl;
+
+		return 1;
+	}
+
+	size_t verifyOffset = numFrames - verifyFrames;
 
 	NeuralAudio::NeuralModelLoader loader;
 
@@ -141,8 +150,5 @@ int main(int argc, char* argv[])
 	if (model->HasQualityScaling())
 		std::cout << "Packed model, quality setting: " << model->GetQualityScaleFactor() << std::endl;
 
-	EvaluateModel(*model, inData + verifyOffset, targetData + verifyOffset, verifyFrames);
-
-	drwav_free(inData, nullptr);
-	drwav_free(targetData, nullptr);
+	EvaluateModel(*model, inData.data() + verifyOffset, targetData.data() + verifyOffset, verifyFrames);
 }

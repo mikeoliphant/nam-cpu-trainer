@@ -144,6 +144,8 @@ The trainer is currently capable of training NAM A2 models of 1, 2, 3 ("lite"), 
 
 It currently is designed for "input.wav" to be the default v3 NAM/Tone3000 sweep wav file. Other files will work, but training/validation sections will not get configured correctly.
 
+The input and output files must be mono and 48 kHz, and the output longer than 22 seconds (the first 13 seconds are skipped, and the last 9 seconds are used for validation). The input can be longer than the output, but not shorter. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
+
 Model "loudness" values are calculated and included in the output model.
 
 Current differences/limitations with respect to the standard python NAM trainer:
@@ -197,4 +199,15 @@ To use clang on Windows, make sure you have the relevant packages installed usin
 ```-DTARGET_ARCH=<arch>```: For clang/gcc, you can use this to change the default "-march=<arch>" for the compiler. It defaults to "native".
 
 Note - building with GCC 15 on a CPU that supports AVX-512 FP16 (such as recent Intel server CPUs) currently fails with errors in Eigen's `PacketMathFP16.h`, because "-march=native" enables Eigen's AVX-512 FP16 code. To work around this, use ```-DTARGET_ARCH=x86-64-v3```.
+
+## Using the training code in other programs
+
+The parts of the trainer that aren't specific to the nam-cpu-trainer executable are in `nam-train/`, as headers: the A2 model (`NAM.h`), reading captures the way NAM's trainer prepares them (`Capture.h`, `Audio.h`), reading and writing A2 .nam files (`NamFile.h`), stopping training early (`TrainingStop.h`) and command-line help (`CommandLine.h`). To use them from another CMake project, add `nam-train` (with this repository, for example, as a submodule) and link the `nam-train` target:
+
+```
+add_subdirectory(deps/nam-cpu-trainer/nam-train nam-train)
+target_link_libraries(MyTrainer PRIVATE nam-train)
+```
+
+It brings in cpugrad and AudioDecode from this repository's `deps/` (unless the project has added them already). Compile options, such as the architecture flags above, are the including project's.
 
