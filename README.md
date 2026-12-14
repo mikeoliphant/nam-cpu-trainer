@@ -182,7 +182,13 @@ cmake .. -DCMAKE_BUILD_TYPE="Release"
 make -j4
 ```
 
-**Windows**
+**Windows** (with clang, recommended - see below)
+```bash
+cmake.exe -G "Visual Studio 18 2026" -A x64 -T ClangCL ..
+cmake --build . --config=release -j4
+```
+
+**Windows** (with MSVC)
 ```bash
 cmake.exe -G "Visual Studio 18 2026" -A x64 ..
 cmake --build . --config=release -j4
@@ -192,7 +198,7 @@ Note - you'll have to change the Visual Studio version if you are using a differ
 
 Performance can be highly dependent on compiler. In my experience, the **best performance can be had with recent versions of clang++**.
 
-To use clang on Windows, make sure you have the relevant packages installed using the Visual Studio installer, then add " -T ClangCL" to your CMake commandline.
+To use clang on Windows, make sure you have the relevant packages installed using the Visual Studio installer ("C++ Clang Compiler for Windows" and "MSBuild support for LLVM (clang-cl) toolset"). CMake can't change the compiler of an existing build folder, so to switch, start from an empty build folder.
 
 ## CMake Options
 
