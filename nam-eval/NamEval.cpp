@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -5,17 +6,86 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "NeuralModel.h"
 #include "argparse.hpp"
+#include "json.hpp"
 #include "Audio.h"
+#include "Capture.h"
 #include "Loss.h"
+#include "LossSpec.h"
 #include "MrStft.h"
 
-// Prints the delay, MSE, ESR and MR-STFT of a model's output against the capture over the given stretch
-static void EvaluateModel(NeuralAudio::NeuralModel& model, const float* input, const float* target, size_t numFrames)
+// How far the capture's level is above the level the trainer normalizes its target to, in dB. Measured over the same
+// region as the trainer does, or over the whole capture if it's too short to have one.
+static double GetLevelAboveNormalizedDb(const std::vector<float>& capture)
+{
+	size_t start = 0;
+	size_t end = capture.size();
+
+	if (end > (namtrain::NamTrainStartFrames + namtrain::NamValidationFrames))
+	{
+		start = namtrain::NamTrainStartFrames;
+		end -= namtrain::NamValidationFrames;
+	}
+
+	double sumSquares = 0;
+
+	for (size_t i = start; i < end; i++)
+		sumSquares += (double)capture[i] * capture[i];
+
+	const double rms = std::sqrt(sumSquares / (double)(end - start));
+
+	if (!(rms > 0) || !std::isfinite(rms))
+		throw std::runtime_error("The output is silent or contains invalid samples");
+
+	return (20.0 * std::log10(rms)) - namtrain::NamTargetNormalizeDb;
+}
+
+// The model's MR-STFT settings in training, from the loss that nam-cpu-trainer and hypertrainer save in its metadata.
+// Nothing if it has none, or wasn't trained with MR-STFT.
+static std::optional<cpugrad::LossTerm> ReadTrainedMrStft(const std::filesystem::path& namPath)
+{
+	std::ifstream stream(namPath);
+
+	const nlohmann::json file = nlohmann::json::parse(stream);
+
+	if (!file.contains("metadata") || !file["metadata"].is_object())
+		return std::nullopt;
+
+	const nlohmann::json& metadata = file["metadata"];
+
+	for (const char* trainerKey : { "nam_cpu_trainer", "hypertrainer" })
+	{
+		if (!metadata.contains(trainerKey) || !metadata[trainerKey].contains("loss"))
+			continue;
+
+		const std::string lossStr = metadata[trainerKey]["loss"].get<std::string>();
+
+		for (cpugrad::LossTerm& term : cpugrad::ParseLossSpec(lossStr))
+		{
+			if ((term.Name != "mrstft") || (term.Weight == 0))
+				continue;
+
+			// Saved losses have every parameter, so one without a floor is from before there was one
+			if (lossStr.find("floor=") == std::string::npos)
+				term.Params["floor"] = MrStftNoFloorDb;
+
+			return term;
+		}
+	}
+
+	return std::nullopt;
+}
+
+// Prints the delay, MSE, ESR and MR-STFT of a model's output against the capture over the given stretch. MR-STFT is given
+// as auraloss computes it, and also with the settings the model was trained with, if they're known. The trained floor is
+// for a target at the trainer's normalized level, which the capture is levelDb above.
+static void EvaluateModel(NeuralAudio::NeuralModel& model, const float* input, const float* target, size_t numFrames, const std::optional<cpugrad::LossTerm>& trainedMrStft, double levelDb)
 {
 	std::vector<float> namOutput(numFrames);
 
@@ -53,6 +123,20 @@ static void EvaluateModel(NeuralAudio::NeuralModel& model, const float* input, c
 	double mrstftErr = mrstftLoss.GetMeanLoss(namOutput.data(), target - minDelay, numFrames);
 
 	std::cout << "MR-STFT: " << std::format("{:.8f}", mrstftErr) << std::endl;
+
+	if (trainedMrStft)
+	{
+		const double specWeight = trainedMrStft->Params.at("sc");
+		const double logMagWeight = trainedMrStft->Params.at("logmag");
+		const double floorDb = trainedMrStft->Params.at("floor");
+
+		mrstftLoss.SetWeights(specWeight, logMagWeight);
+		mrstftLoss.SetFloor(floorDb + levelDb);
+
+		double trainedErr = mrstftLoss.GetMeanLoss(namOutput.data(), target - minDelay, numFrames);
+
+		std::cout << "Trained MR-STFT (" << std::format("sc={:g} logmag={:g} floor={:g}", specWeight, logMagWeight, floorDb) << "): " << std::format("{:.8f}", trainedErr) << std::endl;
+	}
 }
 
 // Writes mono 32-bit float samples as a WAV file
@@ -212,7 +296,7 @@ int main(int argc, char* argv[])
 			if (model->HasQualityScaling())
 				std::cout << "Packed model, quality setting: " << model->GetQualityScaleFactor() << std::endl;
 
-			EvaluateModel(*model, inData.data() + verifyOffset, targetData.data() + verifyOffset, verifyFrames);
+			EvaluateModel(*model, inData.data() + verifyOffset, targetData.data() + verifyOffset, verifyFrames, ReadTrainedMrStft(namPath), GetLevelAboveNormalizedDb(targetData));
 		}
 	}
 	catch (const std::exception& e)

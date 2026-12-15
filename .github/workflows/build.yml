@@ -1,7 +1,16 @@
 name: Build
 
+# Changes to nothing but documents don't need a build
 on:
-  [workflow_dispatch, push, pull_request]
+  workflow_dispatch:
+  push:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
   
 env:
   BUILD_TYPE: Release
