@@ -112,11 +112,11 @@ The loss used for training is set with `--loss`, as a comma-separated list of we
 | `mse:1,mrstft:0.0005` | MSE plus 0.0005 x MR-STFT (the default, similar to the standard NAM trainer) |
 | `mse` | MSE only |
 | `mse:1,mrstft:0.0005:sc=1` | Also include the spectral convergence part of MR-STFT |
-| `mse:1,mrstft:0.0005:floor=-300` | No MR-STFT floor, like the standard NAM trainer |
+| `mse:1,mrstft:0.0005:floor=-90` | Fade out MR-STFT errors in frequency bins below -90 dBFS (experimental) |
 
 By default, the MR-STFT loss uses only its log-magnitude part (`sc=0:logmag=1`).
 
-The log-magnitude part has a soft floor, set with `floor` (default -90): errors in frequency bins well below this level fade out. It is in dB relative to a full-scale sine, with the target normalized to -18 dBFS RMS. Without it, near-silent bins dominate the MR-STFT gradient. The floor also makes the gradient smaller, so the same weight counts for less than it does without one. `nam-eval` prints the standard MR-STFT (including spectral convergence, with no floor) and, for models with a saved training loss, MR-STFT with the settings the model was trained with.
+The log-magnitude part can be given a soft floor with `floor`: errors in frequency bins well below this level fade out. It is in dB relative to a full-scale sine, with the target normalized to -18 dBFS RMS. It is off by default (`floor=-300`, which is too low to have any effect). Near-silent bins otherwise contribute a large part of the MR-STFT gradient, so a floor also makes the gradient smaller, and the same weight counts for less. `nam-eval` prints the standard MR-STFT (including spectral convergence, with no floor) and, for models with a saved training loss, MR-STFT with the settings the model was trained with.
 
 Names and keys are case-insensitive. The full loss, with all defaults filled in, is printed at the start of training.
 
