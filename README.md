@@ -9,6 +9,19 @@ It is purely CPU-based - no graphics card is needed. It uses a high-performance,
 Pre-built binaries for Windows x64, Linux x64 and Mac Arm64 can be downloaded from the [Releases](https://github.com/mikeoliphant/nam-cpu-trainer/releases) section. Note that the x64 binaries require a *reasonably* modern
 CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (not intel) Macs and will likely require some fiddling to let Apple's security let you run it.
 
+## Performance
+
+Performance optimization is a constant work in progress, but it is already *much* better than trying to run the standard python trainer on CPU. In fact, performance stacks up very well against GPU training performance.
+
+For example, my Ryzen 7 5700X CPU with 3200MHz RAM trains **A2 "lite"** models at **~1.3 seconds** per epoch, and **A2 "full"** models at **~3.5 seconds** per epoch.
+
+Performance depends highly on the following factors:
+
+- Raw CPU speed
+- Number of CPU cores
+- Size of memory caches
+- Compiler used
+
 ## Usage
 
 ```
@@ -152,19 +165,6 @@ Current differences/limitations with respect to the standard python NAM trainer:
 
 - no auto-alignment is currently done for the input/output files
 - no "gain" value is added to the model
-
-## Performance
-
-Performance optimization is still very much in progress, but it is already *much* better than trying to run the standard python trainer on CPU. In fact, performance stacks up very well against GPU training performance.
-
-For example, my Ryzen 7 5700X CPU with 3200MHz RAM trains **A2 "lite"** models at **~1.5 seconds** per epoch, and **A2 "full"** models at **~4 seconds** per epoch.
-
-Performance depends highly on the following factors:
-
-- Raw CPU speed
-- Number of CPU cores
-- Size of memory caches
-- Compiler used
 
 ## Building from source
 
