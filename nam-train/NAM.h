@@ -3,6 +3,7 @@
 #include "ModelTrainer.h"
 #include "Dense.h"
 #include "Conv1D.h"
+#include "FftConv1D.h"
 #include "Activation.h"
 #include "TemplateHelper.h"
 
@@ -438,7 +439,7 @@ private:
 	ChannelBufferDynamic<T, Channels> dCurrentLayerOut;
 
 	ChannelBufferDynamic<T, Channels> headOutput;
-	Conv1DBackpropT<T, Channels, InOutChannels, HeadKernelSize, true, 1> oneByOne;
+	AutoConv1DBackpropT<T, Channels, InOutChannels, HeadKernelSize, true> oneByOne;	// uses FFTs if HeadKernelSize is long
 	ChannelBufferDynamic<T, Channels> dHeadRechannelOut;
 	float headScale = 0.01f;	// matches NAM's head_scale
 };
