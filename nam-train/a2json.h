@@ -19,7 +19,7 @@ constexpr std::string_view A2JsonData = R"(
         "condition_size": 1,
         "head": {
           "out_channels": 1,
-          "kernel_size": 16,
+          "kernel_size": {{HEAD_KERNEL_SIZE}},
           "bias": true
         },
         "channels": {{CHANNELS}},

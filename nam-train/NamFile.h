@@ -394,6 +394,7 @@ namespace namtrain
 		{
 			{"{{TRAINER_KEY}}", std::string(trainerKey) },
 			{"{{CHANNELS}}", std::to_string(numChannels) },
+			{"{{HEAD_KERNEL_SIZE}}", std::to_string(Model::HeadKernelSize) },
 			{"{{HEADSCALE}}", std::format("{:.9g}", weights[weights.size() - 1]) },	// full precision, so it matches the last weight
 			{"{{DATE}}", CurrentDateJson() },
 			{"{{LOUDNESS}}", std::to_string(loudness) },
