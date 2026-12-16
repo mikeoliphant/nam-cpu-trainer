@@ -30,7 +30,6 @@ add_library(nam-train INTERFACE ${SOURCES})
 target_include_directories(nam-train INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(nam-train INTERFACE ${NAM_TRAIN_DEPS}/cpugrad/cpugrad)
 target_include_directories(nam-train SYSTEM INTERFACE ${NAM_TRAIN_DEPS}/cpugrad/deps/NeuralAudio/deps/RTNeural/modules/Eigen)
-target_include_directories(nam-train SYSTEM INTERFACE ${NAM_TRAIN_DEPS}/cpugrad/deps/NeuralAudio/deps/RTNeural/modules/json)
 
 target_link_libraries(nam-train INTERFACE cpugrad AudioDecode)
 
