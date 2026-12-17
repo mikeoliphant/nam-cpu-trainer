@@ -1,15 +1,18 @@
 #pragma once
 #include <string_view>
 
-// NAM A2 json template
-constexpr std::string_view A2JsonData = R"(
-{
-  "version": "0.7.0",
+// The metadata of a model that was trained as a whole. An A2 model that is part of a sequential model has none.
+constexpr std::string_view MetadataJsonData = R"(
   "metadata": {
     "date": {{DATE}},
     "loudness": {{LOUDNESS}},{{USER_METADATA}}
     "{{TRAINER_KEY}}": {{TRAINER_INFO}}
-  },
+  },)";
+
+// NAM A2 json template
+constexpr std::string_view A2JsonData = R"(
+{
+  "version": "0.7.0",{{METADATA}}
   "sample_rate": 48000.0,
   "architecture": "WaveNet",
   "config": {
@@ -89,6 +92,34 @@ constexpr std::string_view A2JsonData = R"(
     "head_scale": {{HEADSCALE}}
   },
   "weights": [ {{WEIGHTS}} ]
+}
+)";
+
+// A2 model followed by an impulse response ("Sequential") template. The impulse response is a "Linear" model, with the tap
+// for the current sample first. The sequential model has no weights of its own.
+constexpr std::string_view A2IRJsonData = R"(
+{
+  "version": "0.7.0",{{METADATA}}
+  "sample_rate": 48000.0,
+  "architecture": "Sequential",
+  "config": {
+    "models": [
+      {{A2_MODEL}},
+      {
+        "version": "0.7.0",
+        "sample_rate": 48000.0,
+        "architecture": "Linear",
+        "config": {
+          "receptive_field": {{IR_TAPS}},
+          "bias": false,
+          "in_channels": 1,
+          "out_channels": 1
+        },
+        "weights": [ {{IR_WEIGHTS}} ]
+      }
+    ]
+  },
+  "weights": []
 }
 )";
 

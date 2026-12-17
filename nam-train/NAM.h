@@ -4,9 +4,11 @@
 #include "Dense.h"
 #include "Conv1D.h"
 #include "FftConv1D.h"
+#include "ImpulseResponse.h"
 #include "Activation.h"
 #include "TemplateHelper.h"
 
+#include <optional>
 #include <string_view>
 
 using namespace cpugrad;
@@ -454,4 +456,125 @@ using A2Model = A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations, Leak
 
 template <int Channels>
 using A2Trainer = ModelTrainerT<float, A2Model<Channels>>;
+
+// An A2 model, optionally followed by an impulse response that is trained along with it. Without one, it is the same as the
+// A2 model by itself. The weights are the A2 model's, then the impulse response's.
+template <typename A2Type>
+class A2IRBackpropT : public BackpropModelT<float, 1, 1>
+{
+public:
+	using A2 = A2Type;
+
+	// irTaps is the length of the impulse response, or 0 for none. The learning rate is multiplied by irLearningRateScale for
+	// its weights.
+	explicit A2IRBackpropT(size_t irTaps = 0, float irLearningRateScale = 1.0f)
+	{
+		if (irTaps > 0)
+			impulseResponse.emplace(irTaps, irLearningRateScale);
+	}
+
+	A2& GetA2()
+	{
+		return a2;
+	}
+
+	// The length of the impulse response, or 0 if there isn't one
+	size_t GetNumIRTaps() const
+	{
+		return impulseResponse ? impulseResponse->GetNumTaps() : 0;
+	}
+
+	void Forward(const ChannelRowSpan<float, 1>& input, const ChannelRowSpan<float, 1>& output) override
+	{
+		if (!impulseResponse)
+		{
+			a2.Forward(input, output);
+
+			return;
+		}
+
+		trainingContext->GetBufferArena().GetBuffer(a2Output, input.GetNumCols() - a2.GetReceptiveField());
+
+		a2Output.SetZero();
+		a2.Forward(input, a2Output);
+
+		impulseResponse->Forward(a2Output, output);
+	}
+
+	void Backward(const ChannelRowSpan<float, 1>& input, const ChannelRowSpan<float, 1>& dOutput, const ChannelRowSpan<float, 1>& dInput) override
+	{
+		if (!impulseResponse)
+		{
+			a2.Backward(input, dOutput, dInput);
+
+			return;
+		}
+
+		auto dA2Output = trainingContext->GetBufferArena().GetScratchBuffer<1>(a2Output.GetNumCols());
+
+		dA2Output.SetZero();
+		impulseResponse->Backward(a2Output, dOutput, dA2Output);
+
+		a2.Backward(input, dA2Output, dInput);
+
+		trainingContext->GetBufferArena().FreeScratchBuffer(dA2Output);
+	}
+
+	size_t GetReceptiveField() override
+	{
+		return a2.GetReceptiveField() + (impulseResponse ? impulseResponse->GetReceptiveField() : 0);
+	}
+
+	size_t GetMaxScratchBufferSize(size_t inputBufferSize) override
+	{
+		return a2.GetMaxScratchBufferSize(inputBufferSize + (impulseResponse ? impulseResponse->GetReceptiveField() : 0));
+	}
+
+	size_t GetNumWeights() override
+	{
+		return a2.GetNumWeights() + (impulseResponse ? impulseResponse->GetNumWeights() : 0);
+	}
+
+	void RandomizeWeights(std::mt19937& rand) override
+	{
+		a2.RandomizeWeights(rand);
+
+		if (impulseResponse)
+			impulseResponse->RandomizeWeights(rand);
+	}
+
+	void SetWeights(std::vector<float>::iterator& inWeights) override
+	{
+		a2.SetWeights(inWeights);
+
+		if (impulseResponse)
+			impulseResponse->SetWeights(inWeights);
+	}
+
+	void GetWeights(std::vector<float>::iterator& outWeights) override
+	{
+		a2.GetWeights(outWeights);
+
+		if (impulseResponse)
+			impulseResponse->GetWeights(outWeights);
+	}
+
+	void SetTrainingContext(TrainingContextT<float>* context) override
+	{
+		BackpropModelT<float, 1, 1>::SetTrainingContext(context);
+
+		a2.SetTrainingContext(context);
+
+		if (impulseResponse)
+			impulseResponse->SetTrainingContext(context);
+	}
+
+private:
+	A2 a2;
+	std::optional<ImpulseResponseBackpropT<float>> impulseResponse;
+	ChannelBufferDynamic<float, 1> a2Output;
+};
+
+template <int Channels>
+using A2IRTrainer = ModelTrainerT<float, A2IRBackpropT<A2Model<Channels>>>;
 

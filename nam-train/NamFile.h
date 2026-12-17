@@ -28,7 +28,52 @@ namespace namtrain
 		std::vector<float> Weights;	// in the trainer's weight order, without the trailing head_scale
 		double HeadScale = 0;
 		std::optional<double> TargetScale;	// the target normalization scale it was trained with, if nam-cpu-trainer wrote it
+		std::vector<float> IRWeights;	// the taps after the first (which is 1) of the impulse response after it. Empty if none
 	};
+
+	// The A2 model in a model from a .nam file: the first one of a sequential model, otherwise the model itself
+	inline const nlohmann::json& GetA2Json(const nlohmann::json& model)
+	{
+		if (model.value("architecture", "") != "Sequential")
+			return model;
+
+		const nlohmann::json& models = model.at("config").at("models");
+
+		if (models.empty())
+			throw std::invalid_argument("the sequential model is empty");
+
+		return models[0];
+	}
+
+	// Reads the impulse response of a sequential model (an A2 model, then a "Linear" one) into init. The trainer's first tap
+	// is always 1, so the file's goes into the head scale.
+	inline void LoadInitIR(const nlohmann::json& sequential, size_t numIRTaps, InitModel& init)
+	{
+		const nlohmann::json& models = sequential.at("config").at("models");
+
+		if ((models.size() != 2) || (models[1].value("architecture", "") != "Linear"))
+			throw std::invalid_argument("the sequential model isn't an A2 model followed by an impulse response");
+
+		const nlohmann::json& config = models[1].at("config");
+
+		if (config.at("bias").get<bool>() || (config.value("in_channels", 1) != 1) || (config.value("out_channels", 1) != 1))
+			throw std::invalid_argument("the impulse response has a bias, or more than one channel");
+
+		std::vector<float> taps = models[1].at("weights").get<std::vector<float>>();
+
+		if (taps.size() > numIRTaps)
+			throw std::invalid_argument(std::format("has a {} tap impulse response, training {}", taps.size(), (numIRTaps == 0) ? "none" : std::to_string(numIRTaps)));
+
+		const double firstTap = taps.empty() ? 0.0 : taps[0];
+
+		if ((firstTap == 0) || !std::isfinite(firstTap))
+			throw std::invalid_argument("the first tap of the impulse response isn't usable");
+
+		init.HeadScale *= firstTap;
+
+		for (size_t i = 1; i < taps.size(); i++)
+			init.IRWeights.push_back((float)(taps[i] / firstTap));
+	}
 
 	template <int... values>
 	inline std::vector<int> SequenceToVector(std::integer_sequence<int, values...>)
@@ -39,7 +84,10 @@ namespace namtrain
 	// The starting weights for a model with numChannels channels and numWeights weights, from a parsed .nam file: a plain
 	// A2 model, or a packed one with a submodel of that size. ActivationJson is the trainer's activation entry. Throws
 	// std::invalid_argument with a readable message if the file doesn't hold a matching model.
-	inline InitModel LoadInitModel(const nlohmann::json& file, size_t numChannels, size_t numWeights, std::string_view activationJson)
+	//
+	// The model can also have an impulse response after it, if one of at least the same length is being trained: numIRTaps
+	// taps (0 for none). numWeights doesn't include it.
+	inline InitModel LoadInitModel(const nlohmann::json& file, size_t numChannels, size_t numWeights, std::string_view activationJson, size_t numIRTaps = 0)
 	{
 		const nlohmann::json* model = &file;
 
@@ -50,7 +98,7 @@ namespace namtrain
 			for (const nlohmann::json& submodel : file.at("config").at("submodels"))
 			{
 				const nlohmann::json& candidate = submodel.at("model");
-				const nlohmann::json& layers = candidate.at("config").at("layers");
+				const nlohmann::json& layers = GetA2Json(candidate).at("config").at("layers");
 
 				if (!layers.empty() && (layers[0].value("channels", (size_t)0) == numChannels))
 				{
@@ -63,6 +111,11 @@ namespace namtrain
 			if (model == nullptr)
 				throw std::invalid_argument(std::format("the packed model has no {} channel submodel", numChannels));
 		}
+
+		// The metadata is the whole model's, but everything else is the A2 model's
+		const nlohmann::json* wholeModel = model;
+
+		model = &GetA2Json(*wholeModel);
 
 		if (model->value("architecture", "") != "WaveNet")
 			throw std::invalid_argument("not a WaveNet (A2) model");
@@ -120,9 +173,12 @@ namespace namtrain
 		if ((init.HeadScale == 0) || !std::isfinite(init.HeadScale))
 			throw std::invalid_argument(std::format("head scale {} isn't usable", init.HeadScale));
 
-		if (model->contains("metadata"))
+		if (model != wholeModel)
+			LoadInitIR(*wholeModel, numIRTaps, init);
+
+		if (wholeModel->contains("metadata"))
 		{
-			const nlohmann::json& metadata = model->at("metadata");
+			const nlohmann::json& metadata = wholeModel->at("metadata");
 
 			if (metadata.contains("nam_cpu_trainer") && metadata.at("nam_cpu_trainer").contains("target_normalization"))
 			{
@@ -361,10 +417,7 @@ namespace namtrain
 		double Loudness = 0;
 	};
 
-	// A trained A2 model's .nam JSON. weights are in the trainer's order and end with the head scale. The metadata gets
-	// the trainer's own section as trainerKey: trainerInfo. Model is the trainer's model type (for its activation).
-	template <typename Model>
-	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo)
+	inline std::string WeightsToJson(const std::vector<float>& weights)
 	{
 		std::string weightStr;
 
@@ -376,6 +429,16 @@ namespace namtrain
 			}
 		}
 
+		return weightStr;
+	}
+
+	// A trained A2 model's .nam JSON. weights are in the trainer's order and end with the head scale. The metadata gets
+	// the trainer's own section as trainerKey: trainerInfo. Model is the trainer's A2 model type (for its activation).
+	//
+	// With an impulse response (irTaps, starting with the current sample's tap), it is a sequential model.
+	template <typename Model>
+	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo, const std::vector<float>& irTaps = {})
+	{
 		// One "activation" entry per layer, from the model's activation type
 		std::string activationStr;
 
@@ -398,12 +461,27 @@ namespace namtrain
 			{"{{HEADSCALE}}", std::format("{:.9g}", weights[weights.size() - 1]) },	// full precision, so it matches the last weight
 			{"{{DATE}}", CurrentDateJson() },
 			{"{{LOUDNESS}}", std::to_string(loudness) },
-			{"{{WEIGHTS}}", weightStr },
+			{"{{WEIGHTS}}", WeightsToJson(weights) },
 			{"{{ACTIVATIONS}}", activationStr },
 			{"{{TRAINER_INFO}}", TrainerInfoJson(trainerInfo) }
 		};
 
 		std::string jsonOutStr = std::string(A2JsonData);
+
+		if (!irTaps.empty())
+		{
+			ReplaceVariable(jsonOutStr, "{{METADATA}}", "");	// the sequential model has it
+
+			std::string sequentialStr = std::string(A2IRJsonData);
+
+			ReplaceVariable(sequentialStr, "{{A2_MODEL}}", IndentJson(jsonOutStr, "      "));
+			ReplaceVariable(sequentialStr, "{{IR_TAPS}}", std::to_string(irTaps.size()));
+			ReplaceVariable(sequentialStr, "{{IR_WEIGHTS}}", WeightsToJson(irTaps));
+
+			jsonOutStr = sequentialStr;
+		}
+
+		ReplaceVariable(jsonOutStr, "{{METADATA}}", std::string(MetadataJsonData));
 
 		for (const auto& [variable, value] : variables)
 		{

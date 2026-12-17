@@ -29,6 +29,7 @@ Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output
                        [--channels <channels>] [--threads <numThreads>] [--epochs <maxEpochs>]
                        [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
                        [--lr <learningRate>] [--lr-decay <decay>] [--init <model.nam>]
+                       [--ir <taps>] [--ir-lr-scale <scale>]
                        [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
@@ -64,6 +65,11 @@ Optional arguments:
                               It must be an A2 model with the same channel count and activation
                               (from a packed model, the submodel with that channel count is
                               used)
+  --ir <taps>                 Train an impulse response of this many samples (2 to 8192) after
+                              the A2 model, along with it. The .nam file is then a "Sequential"
+                              model, which needs a player that supports those (off by default)
+  --ir-lr-scale <scale>       Learning rate for the --ir impulse response, as a fraction of --lr
+                              (by default sqrt(16 / taps), so 0.25 for 256 taps)
   --stop-file <path>          Stop training after the epoch in which this file appears, as with
                               ctrl-c (keeping the best epoch so far, and writing the model). The
                               file is removed when it's used, and must not exist at the start.
@@ -122,6 +128,16 @@ Names and keys are case-insensitive. The full loss, with all defaults filled in,
 
 Whatever the training loss, the best epoch is always chosen by validation ESR.
 
+### Zippering
+
+Models with a piecewise linear activation (LeakyReLU, as in the standard A2) can add an audible texture to slowly fading notes, called zippering here. It is too small to show up in the ESR, so `nam-eval` measures it separately: it plays three slowly fading notes through the model, and prints how unevenly their harmonics fade, in dB relative to the note. Lower is smoother.
+
+```
+Zippering: -57.5 dB (110 Hz: -64.8, 220 Hz: -60.8, 440 Hz: -47.0)
+```
+
+Only compare models of the same capture, because some of the unevenness can come from the gear itself.
+
 ### Starting from an existing model
 
 By default, training starts from random weights. `--init` starts it from an existing model's weights instead, which can converge in far fewer epochs when the model is close to the capture (for example, a general-purpose base model, or a previous capture of similar gear):
@@ -140,6 +156,20 @@ nam-cpu-trainer -i input.wav -o output.wav -c 3 -e 50 --init base.nam --lr 0.001
 
 The target is normalized for training (see [Reproducibility](#reproducibility)). If the `--init` model was trained by nam-cpu-trainer, it starts at the normalized level it was trained at, so it starts at the right level for any capture. For other models, which don't record their normalization, the output level is kept as it is, relative to the capture.
 
+### Impulse response
+
+`--ir <taps>` trains an impulse response (a FIR filter) after the A2 model, along with it. The A2 model itself stays standard. For example, with 256 samples (5.3 ms):
+
+```
+nam-cpu-trainer -i input.wav -o output.wav -e 100 --ir 256
+```
+
+Training starts with the impulse response passing the signal through unchanged, and its first tap stays at 1. Its learning rate is `--lr` times `--ir-lr-scale`, which by default is lower for longer impulse responses.
+
+The .nam file is then a "Sequential" model: the A2 model, followed by a "Linear" one with the impulse response. It can only be loaded by players that support those. In a packed model, each size has its own impulse response.
+
+`--init` can be used with a model that has an impulse response, as long as `--ir` is at least as long. If the `--init` model doesn't have one, it starts out passing the signal through.
+
 ### Model metadata
 
 Extra information can be added to the output .nam file's metadata with `-m key=value`, which can be repeated:
@@ -154,7 +184,7 @@ Values are stored as strings. NAM's standard metadata keys are `name`, `modeled_
 
 The random seed is printed at the start of training. Re-running with `-r <seed>` and the same other settings (including the number of threads) reproduces the same model.
 
-The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training/validation regions.
+The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), the impulse response's length and learning rate scale (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training/validation regions.
 
 ## Functionality
 

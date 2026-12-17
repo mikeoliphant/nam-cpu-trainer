@@ -77,12 +77,26 @@ struct InitSource
 	nlohmann::json File;
 };
 
+// The impulse response to train after the A2 model
+struct IROptions
+{
+	size_t Taps = 0;	// 0 for none
+	float LearningRateScale = 1;
+};
+
+static nlohmann::ordered_json IRInfo(const IROptions& ir)
+{
+	return { { "taps", ir.Taps }, { "lr_scale", FloatForJson(ir.LearningRateScale) } };
+}
+
 // Trains one model and returns its .nam JSON, or nothing if training failed. Training starts from initSource's model if
 // given, otherwise from random weights.
 template <typename ModelTrainer>
-std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
+std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir)
 {
-	using ModelType = std::remove_reference_t<decltype(trainer.GetModel())>;
+	using ModelType = typename std::remove_reference_t<decltype(trainer.GetModel())>::A2;
+
+	ModelType& a2 = trainer.GetModel().GetA2();
 
 	// Split into training and validation regions, with the target normalized: the scale is undone at export via head_scale
 	NamCapture capture;
@@ -117,7 +131,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 
 		try
 		{
-			init = LoadInitModel(initSource->File, numChannels, trainer.GetModel().GetNumWeights(), ModelType::ActivationJson);
+			init = LoadInitModel(initSource->File, numChannels, a2.GetNumWeights(), ModelType::ActivationJson, ir.Taps);
 		}
 		catch (const std::exception& e)
 		{
@@ -126,9 +140,13 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 			return std::nullopt;
 		}
 
-		const double headWeightScale = ScaleInitHeadWeights(init, ModelType::NumHeadWeights, capture.TargetScale, trainer.GetModel().GetHeadScale());
+		const double headWeightScale = ScaleInitHeadWeights(init, ModelType::NumHeadWeights, capture.TargetScale, a2.GetHeadScale());
 
 		std::cout << "Starting from " << initSource->Name << " (head weights scaled by " << std::format("{:.6f}", headWeightScale) << ")" << std::endl;
+
+		// The impulse response's weights come after the A2 model's. If the file's is shorter (or it has none), the rest start at 0.
+		init.Weights.insert(init.Weights.end(), init.IRWeights.begin(), init.IRWeights.end());
+		init.Weights.resize(trainer.GetModel().GetNumWeights(), 0.0f);
 
 		trainer.SetInitialWeights(std::move(init.Weights));
 	}
@@ -149,9 +167,22 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 
 	// Undo the target normalization so the exported model plays at the capture's real level
 	// (this also makes the loudness measurement below come out at the real level)
-	trainer.GetModel().SetHeadScale((float)(trainer.GetModel().GetHeadScale() / capture.TargetScale));
+	a2.SetHeadScale((float)(a2.GetHeadScale() / capture.TargetScale));
 
-	weights.push_back(trainer.GetModel().GetHeadScale());
+	// Split off the impulse response, and add its fixed first tap
+	std::vector<float> irTaps;
+
+	if (ir.Taps > 0)
+	{
+		const auto irStart = weights.begin() + a2.GetNumWeights();
+
+		irTaps.push_back(1.0f);
+		irTaps.insert(irTaps.end(), irStart, weights.end());
+
+		weights.erase(irStart, weights.end());
+	}
+
+	weights.push_back(a2.GetHeadScale());
 
 	double bestLoss = trainer.GetBestLoss();
 
@@ -175,6 +206,9 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	trainerInfo["epochs"] = { { "requested", trainer.GetMaxEpochs() }, { "completed", trainer.GetEpochsCompleted() }, { "best", trainer.GetBestEpoch() } };
 	trainerInfo["validation_esr"] = bestLoss;
 
+	if (ir.Taps > 0)
+		trainerInfo["ir"] = IRInfo(ir);
+
 	if (inputNoiseDb)
 		trainerInfo["input_noise_dbfs"] = FloatForJson(*inputNoiseDb);
 
@@ -182,11 +216,11 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	trainerInfo["optimizer"] = { { "lr", FloatForJson(trainer.GetLearningRate()) }, { "lr_decay", FloatForJson(trainer.GetLearningRateDecay()) }, { "segment", trainer.GetTrainingSize() }, { "mini_batch", trainer.GetMiniBatchSize() } };
 	trainerInfo["data"] = { { "train_start_seconds", (double)capture.TrainStart / NamSampleRate }, { "validation_seconds", (double)capture.ValidationFrames / NamSampleRate } };
 
-	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo);
+	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo, irTaps);
 }
 
 // Keeps the compiler happy
-std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
+std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir)
 {
 	(void)trainer;
 	(void)inWavePath;
@@ -200,12 +234,13 @@ std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesys
 	(void)lossSpec;
 	(void)seed;
 	(void)initSource;
+	(void)ir;
 
 	return std::nullopt;
 }
 
 // The packed file's own metadata section
-static nlohmann::ordered_json PackedTrainerInfo(const std::vector<TrainedModel>& models, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource)
+static nlohmann::ordered_json PackedTrainerInfo(const std::vector<TrainedModel>& models, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir)
 {
 	nlohmann::ordered_json trainerInfo;
 
@@ -216,6 +251,9 @@ static nlohmann::ordered_json PackedTrainerInfo(const std::vector<TrainedModel>&
 	if (initSource)
 		trainerInfo["init"] = initSource->Name;
 
+	if (ir.Taps > 0)
+		trainerInfo["ir"] = IRInfo(ir);
+
 	for (const TrainedModel& model : models)
 		trainerInfo["channels"].push_back(model.Channels);
 
@@ -224,52 +262,58 @@ static nlohmann::ordered_json PackedTrainerInfo(const std::vector<TrainedModel>&
 
 // Throws std::invalid_argument if the --init file has no usable model for this channel count
 template <int Channels>
-static void CheckInitModel(const nlohmann::json& file)
+static void CheckInitModel(const nlohmann::json& file, size_t numIRTaps)
 {
 	auto model = std::make_unique<A2Model<Channels>>();
 
-	LoadInitModel(file, Channels, model->GetNumWeights(), A2Model<Channels>::ActivationJson);
+	LoadInitModel(file, Channels, model->GetNumWeights(), A2Model<Channels>::ActivationJson, numIRTaps);
 }
 
 // Checks the --init file against a channel count, so a bad file is reported before any training. Throws
 // std::invalid_argument if it has no usable model for it.
-static void CheckInitModel(const nlohmann::json& file, size_t numChannels)
+static void CheckInitModel(const nlohmann::json& file, size_t numChannels, size_t numIRTaps)
 {
 	switch (numChannels)
 	{
 		case 1:
-			return CheckInitModel<1>(file);
+			return CheckInitModel<1>(file, numIRTaps);
 		case 2:
-			return CheckInitModel<2>(file);
+			return CheckInitModel<2>(file, numIRTaps);
 		case 3:
-			return CheckInitModel<3>(file);
+			return CheckInitModel<3>(file, numIRTaps);
 		case 4:
-			return CheckInitModel<4>(file);
+			return CheckInitModel<4>(file, numIRTaps);
 		case 8:
-			return CheckInitModel<8>(file);
+			return CheckInitModel<8>(file, numIRTaps);
 		case 16:
-			return CheckInitModel<16>(file);
+			return CheckInitModel<16>(file, numIRTaps);
 	}
 }
 
-using A2Types = std::variant<std::nullptr_t, A2Trainer<1>, A2Trainer<2>, A2Trainer<3>, A2Trainer<4>, A2Trainer<8>, A2Trainer<16>>;
+using A2Types = std::variant<std::nullptr_t, A2IRTrainer<1>, A2IRTrainer<2>, A2IRTrainer<3>, A2IRTrainer<4>, A2IRTrainer<8>, A2IRTrainer<16>>;
 
-A2Types GetTrainer(size_t numChannels, size_t numThreads, std::mt19937& rand)
+template <int Channels>
+static A2IRTrainer<Channels> MakeTrainer(size_t numThreads, std::mt19937& rand, const IROptions& ir)
+{
+	return A2IRTrainer<Channels>(numThreads, rand, [&] { return std::make_unique<A2IRBackpropT<A2Model<Channels>>>(ir.Taps, ir.LearningRateScale); });
+}
+
+A2Types GetTrainer(size_t numChannels, size_t numThreads, std::mt19937& rand, const IROptions& ir)
 {
 	switch (numChannels)
 	{
 		case 1:
-			return A2Trainer<1>(numThreads, rand);
+			return MakeTrainer<1>(numThreads, rand, ir);
 		case 2:
-			return A2Trainer<2>(numThreads, rand);
+			return MakeTrainer<2>(numThreads, rand, ir);
 		case 3:
-			return A2Trainer<3>(numThreads, rand);
+			return MakeTrainer<3>(numThreads, rand, ir);
 		case 4:
-			return A2Trainer<4>(numThreads, rand);
+			return MakeTrainer<4>(numThreads, rand, ir);
 		case 8:
-			return A2Trainer<8>(numThreads, rand);
+			return MakeTrainer<8>(numThreads, rand, ir);
 		case 16:
-			return A2Trainer<16>(numThreads, rand);
+			return MakeTrainer<16>(numThreads, rand, ir);
 	}
 
 	return nullptr;
@@ -392,6 +436,18 @@ int main(int argc, char* argv[])
 		.metavar("<model.nam>")
 		.help(WrapHelp("Start training from this model's weights instead of random ones. It must be an A2 model with the same channel count and activation (from a packed model, the submodel with that channel count is used)"));
 
+	program.add_argument("--ir")
+		.nargs(1)
+		.metavar("<taps>")
+		.help(WrapHelp("Train an impulse response of this many samples (2 to 8192) after the A2 model, along with it. The .nam file is then a \"Sequential\" model, which needs a player that supports those (off by default)"))
+		.scan<'i', int>();
+
+	program.add_argument("--ir-lr-scale")
+		.nargs(1)
+		.metavar("<scale>")
+		.help(WrapHelp("Learning rate for the --ir impulse response, as a fraction of --lr (by default sqrt(16 / taps), so 0.25 for 256 taps)"))
+		.scan<'g', float>();
+
 	program.add_argument("--stop-file")
 		.nargs(1)
 		.metavar("<path>")
@@ -473,6 +529,44 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
+	IROptions ir;
+
+	if (program.is_used("--ir"))
+	{
+		const int taps = program.get<int>("--ir");
+
+		if ((taps < 2) || (taps > 8192))
+		{
+			std::cerr << std::endl << "Invalid --ir: " << taps << " should be from 2 to 8192" << std::endl;
+
+			return 1;
+		}
+
+		ir.Taps = (size_t)taps;
+
+		// Adam's steps are about the same size for every weight, so the more taps, the more each step changes the sound
+		ir.LearningRateScale = std::min(1.0f, std::sqrt(16.0f / (float)taps));
+	}
+
+	if (program.is_used("--ir-lr-scale"))
+	{
+		ir.LearningRateScale = program.get<float>("--ir-lr-scale");
+
+		if (ir.Taps == 0)
+		{
+			std::cerr << std::endl << "Invalid --ir-lr-scale: there is no impulse response (--ir)" << std::endl;
+
+			return 1;
+		}
+
+		if (!(ir.LearningRateScale >= 0) || !std::isfinite(ir.LearningRateScale))
+		{
+			std::cerr << std::endl << "Invalid --ir-lr-scale: " << ir.LearningRateScale << " should be 0 or more" << std::endl;
+
+			return 1;
+		}
+	}
+
 	// Always use an explicit seed, so it can be recorded in the model and the run reproduced
 	unsigned int seed = program.is_used("--rand") ? (unsigned int)program.get<int>("--rand") : std::random_device{}();
 
@@ -523,7 +617,7 @@ int main(int argc, char* argv[])
 
 			for (size_t numChannels : channelSizes)
 			{
-				CheckInitModel(initSource->File, numChannels);
+				CheckInitModel(initSource->File, numChannels, ir.Taps);
 			}
 		}
 		catch (const std::exception& e)
@@ -556,6 +650,10 @@ int main(int argc, char* argv[])
 		channelList += (channelList.empty() ? "" : ", ") + std::to_string(c);
 
 	std::cout << "Training NAM A2 with " << channelList << " channels" << (packed ? " (packed into one model)" : "") << std::endl;
+
+	if (ir.Taps > 0)
+		std::cout << "Impulse response: " << ir.Taps << " taps, learning rate scale " << std::format("{:g}", ir.LearningRateScale) << std::endl;
+
 	std::cout << "Loss: " << FormatLossSpec(lossSpec) << std::endl;
 	std::cout << "Random seed: " << seed << std::endl;
 
@@ -594,7 +692,7 @@ int main(int argc, char* argv[])
 		// Each size starts from the same seed, so its model is the same as training that size on its own
 		std::mt19937 rand(seed);
 
-		A2Types modelTrainerObj = GetTrainer(numChannels, numThreads, rand);
+		A2Types modelTrainerObj = GetTrainer(numChannels, numThreads, rand, ir);
 
 		// Seeded from the (already copied) trainer seed, so --rand makes the noise repeatable too
 		std::mt19937 noiseRand(rand());
@@ -603,7 +701,7 @@ int main(int argc, char* argv[])
 
 		std::visit([&](auto& modelTrainer)
 		{
-			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr);
+			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr, ir);
 
 		}, modelTrainerObj);
 
@@ -622,7 +720,7 @@ int main(int argc, char* argv[])
 
 	if (models.size() > 1)
 	{
-		modelJson = PackedModelJson(models, userMetadata, TrainerKey, PackedTrainerInfo(models, lossSpec, seed, initSource ? &*initSource : nullptr));
+		modelJson = PackedModelJson(models, userMetadata, TrainerKey, PackedTrainerInfo(models, lossSpec, seed, initSource ? &*initSource : nullptr, ir));
 	}
 	else
 	{

@@ -16,6 +16,7 @@
 #include "json.hpp"
 #include "Audio.h"
 #include "Capture.h"
+#include "FadeTest.h"
 #include "Loss.h"
 #include "LossSpec.h"
 #include "MrStft.h"
@@ -139,6 +140,19 @@ static void EvaluateModel(NeuralAudio::NeuralModel& model, const float* input, c
 	}
 }
 
+// Prints how much zippering the model adds to slowly fading notes (see FadeTest.h). Lower is smoother.
+static void EvaluateFades(NeuralAudio::NeuralModel& model)
+{
+	const nameval::FadeTest::Result result = nameval::FadeTest::Run(model);
+
+	std::string notes;
+
+	for (size_t i = 0; i < result.NoteDb.size(); i++)
+		notes += std::format("{}{:g} Hz: {:.1f}", (i > 0) ? ", " : "", nameval::FadeTest::NoteFrequencies[i], result.NoteDb[i]);
+
+	std::cout << "Zippering: " << std::format("{:.1f} dB ({})", result.MeanDb, notes) << std::endl;
+}
+
 // Writes mono 32-bit float samples as a WAV file
 static void WriteFloatWav(const std::filesystem::path& path, const std::vector<float>& samples, uint32_t sampleRate)
 {
@@ -207,7 +221,7 @@ int main(int argc, char* argv[])
 	program.add_argument("-o", "--output")
 		.nargs(1)
 		.metavar("<output.wav>")
-		.help("Output (captured) .wav file: evaluates the model over its last 9 s");
+		.help("Output (captured) .wav file: evaluates the model over its last 9 s, and measures its zippering on slowly fading notes");
 
 	program.add_argument("-r", "--render")
 		.nargs(1)
@@ -297,6 +311,11 @@ int main(int argc, char* argv[])
 				std::cout << "Packed model, quality setting: " << model->GetQualityScaleFactor() << std::endl;
 
 			EvaluateModel(*model, inData.data() + verifyOffset, targetData.data() + verifyOffset, verifyFrames, ReadTrainedMrStft(namPath), GetLevelAboveNormalizedDb(targetData));
+
+			// A new model, so the capture's audio isn't still in its state
+			auto fadeModel = LoadModel(namPath, quality);
+
+			EvaluateFades(*fadeModel);
 		}
 	}
 	catch (const std::exception& e)
