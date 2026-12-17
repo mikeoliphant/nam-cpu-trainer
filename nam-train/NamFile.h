@@ -82,12 +82,12 @@ namespace namtrain
 	}
 
 	// The starting weights for a model with numChannels channels and numWeights weights, from a parsed .nam file: a plain
-	// A2 model, or a packed one with a submodel of that size. ActivationJson is the trainer's activation entry. Throws
+	// A2 model, or a packed one with a submodel of that size. activationType is the trainer's activation. Throws
 	// std::invalid_argument with a readable message if the file doesn't hold a matching model.
 	//
 	// The model can also have an impulse response after it, if one of at least the same length is being trained: numIRTaps
 	// taps (0 for none). numWeights doesn't include it.
-	inline InitModel LoadInitModel(const nlohmann::json& file, size_t numChannels, size_t numWeights, std::string_view activationJson, size_t numIRTaps = 0)
+	inline InitModel LoadInitModel(const nlohmann::json& file, size_t numChannels, size_t numWeights, ActivationType activationType, size_t numIRTaps = 0)
 	{
 		const nlohmann::json* model = &file;
 
@@ -140,7 +140,7 @@ namespace namtrain
 		if (layer.at("dilations").get<std::vector<int>>() != SequenceToVector(A2Dilations{}))
 			throw std::invalid_argument("dilations don't match A2");
 
-		const nlohmann::json expectedActivation = nlohmann::json::parse(activationJson);
+		const nlohmann::json expectedActivation = nlohmann::json::parse(NamActivationJson(activationType));
 
 		for (const nlohmann::json& activation : layer.at("activation"))
 		{
@@ -433,13 +433,14 @@ namespace namtrain
 	}
 
 	// A trained A2 model's .nam JSON. weights are in the trainer's order and end with the head scale. The metadata gets
-	// the trainer's own section as trainerKey: trainerInfo. Model is the trainer's A2 model type (for its activation).
+	// the trainer's own section as trainerKey: trainerInfo. Model is the trainer's A2 model type, and activationType
+	// the activation it was trained with.
 	//
 	// With an impulse response (irTaps, starting with the current sample's tap), it is a sequential model.
 	template <typename Model>
-	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo, const std::vector<float>& irTaps = {})
+	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo, const std::vector<float>& irTaps = {}, ActivationType activationType = ActivationType::LeakyReLU)
 	{
-		// One "activation" entry per layer, from the model's activation type
+		// One "activation" entry per layer
 		std::string activationStr;
 
 		for (size_t i = 0; i < Model::NumLayers; i++)
@@ -447,7 +448,7 @@ namespace namtrain
 			if (i > 0)
 				activationStr += ",\n          ";
 
-			activationStr += Model::ActivationJson;
+			activationStr += NamActivationJson(activationType);
 		}
 
 		// {{USER_METADATA}} is left in, to be filled in when the file is written: a plain model gets the user metadata, but

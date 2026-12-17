@@ -29,7 +29,7 @@ Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output
                        [--channels <channels>] [--threads <numThreads>] [--epochs <maxEpochs>]
                        [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
                        [--lr <learningRate>] [--lr-decay <decay>] [--init <model.nam>]
-                       [--ir <taps>] [--ir-lr-scale <scale>]
+                       [--activation <name>] [--ir <taps>] [--ir-lr-scale <scale>]
                        [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
@@ -65,6 +65,11 @@ Optional arguments:
                               It must be an A2 model with the same channel count and activation
                               (from a packed model, the submodel with that channel count is
                               used)
+  --activation <name>         Activation function: leakyrelu (the standard A2's) or fasttanh.
+                              fasttanh is smooth, which avoids the texture leakyrelu can add to
+                              slowly fading notes, but isn't a standard A2, so some players may
+                              not support it or may run it more slowly
+                                [default: "leakyrelu"]
   --ir <taps>                 Train an impulse response of this many samples (2 to 8192) after
                               the A2 model, along with it. The .nam file is then a "Sequential"
                               model, which needs a player that supports those (off by default)
@@ -137,6 +142,8 @@ Zippering: -57.5 dB (110 Hz: -64.8, 220 Hz: -60.8, 440 Hz: -47.0)
 ```
 
 Only compare models of the same capture, because some of the unevenness can come from the gear itself.
+
+Training with `--activation fasttanh` avoids it, because that activation is smooth. The model is then not a standard A2 (its activation is NAM's "Fasttanh"), so check that your player supports it.
 
 ### Starting from an existing model
 

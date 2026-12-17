@@ -14,28 +14,31 @@
 using namespace cpugrad;
 
 // .nam config "activation" entry for each supported activation
-template <template <typename, int> class ActivationType>
-struct NamActivationJson;
-
-template <>
-struct NamActivationJson<LeakyReLUT>
+inline std::string_view NamActivationJson(ActivationType activationType)
 {
-	static constexpr std::string_view Value = R"({ "type": "LeakyReLU", "negative_slope": 0.01 })";
-};
+	switch (activationType)
+	{
+		case ActivationType::FastTanh:
+			return R"({ "type": "Fasttanh" })";
+		case ActivationType::LeakyReLU:
+			break;
+	}
 
-template <>
-struct NamActivationJson<FastTanhT>
-{
-	static constexpr std::string_view Value = R"({ "type": "Fasttanh" })";
-};
+	return R"({ "type": "LeakyReLU", "negative_slope": 0.01 })";
+}
 
-template <typename T, int ConditionSize, int Channels, int KernelSize, int Dilation, template <typename, int> class ActivationType = LeakyReLUT>
+template <typename T, int ConditionSize, int Channels, int KernelSize, int Dilation>
 class WaveNetLayerBackpropT : public BackpropModelT<T, Channels, Channels>
 {
 public:
 	using BackpropModelT<T, Channels, Channels>::Forward;
 	using BackpropModelT<T, Channels, Channels>::Backward;
 	using BackpropModelT<T, Channels, Channels>::trainingContext;
+
+	explicit WaveNetLayerBackpropT(ActivationType activationType) :
+		activation(activationType)
+	{
+	}
 
 	void Forward(const ChannelRowSpan<T, Channels>& input, const ChannelRowSpan<T, ConditionSize>& condition, const ChannelRowSpan<T, Channels>& output, const ChannelRowSpan<T, Channels>& headOutput)
 	{
@@ -64,10 +67,12 @@ public:
 
 		// If the activation can do backward from its output, the pre-activation values aren't kept: the conv
 		// is computed straight into activationOut and the activation applied in place
-		if constexpr (StorePreActivation)
+		const bool storePreActivation = !activation.CanBackwardFromOutput();
+
+		if (storePreActivation)
 			trainingContext->GetBufferArena().template GetBuffer<Channels>(convOut, numSamplesOut);
 
-		auto& preActivation = StorePreActivation ? convOut : activationOut;
+		auto& preActivation = storePreActivation ? convOut : activationOut;
 
 		size_t conditionOffset = condition.GetNumCols() - numSamplesOut;
 		conditionMixIn.Forward(condition.Slice(conditionOffset, numSamplesOut), preActivation);
@@ -180,29 +185,24 @@ public:
 	}
 
 private:
-	using ActivationT = ActivationType<T, Channels>;
-
-	// Keep the pre-activation values only if the activation's backward needs them
-	static constexpr bool StorePreActivation = !ActivationT::CanBackwardFromOutput;
-
 	// Activation gradient for columns [startCol, startCol + numCols) of this layer's activation
 	void ActivationBackward(size_t startCol, size_t numCols, const ChannelRowSpan<T, Channels>& dOutput, const ChannelRowSpan<T, Channels>& dInput)
 	{
-		if constexpr (StorePreActivation)
-			activation.Backward(convOut.Slice(startCol, numCols), dOutput, dInput);
-		else
+		if (activation.CanBackwardFromOutput())
 			activation.BackwardFromOutput(activationOut.Slice(startCol, numCols), dOutput, dInput);
+		else
+			activation.Backward(convOut.Slice(startCol, numCols), dOutput, dInput);
 	}
 
 	Conv1DBackpropT<T, Channels, Channels, KernelSize, true, Dilation> conv;
-	ChannelBufferDynamic<T, Channels> convOut;	// only used if StorePreActivation
+	ChannelBufferDynamic<T, Channels> convOut;	// only used if the activation's backward needs the pre-activation values
 	DenseBackpropT<T, ConditionSize, Channels, false> conditionMixIn;
-	ActivationT activation;
+	ActivationT<T, Channels> activation;
 	ChannelBufferDynamic<T, Channels> activationOut;
 	DenseBackpropT<T, Channels, Channels, true> oneByOne;
 };
 
-template <typename T, int InOutChannels, int Channels, typename KernelSizeSequence, typename DilationsSequence, template <typename, int> class ActivationType = LeakyReLUT>
+template <typename T, int InOutChannels, int Channels, typename KernelSizeSequence, typename DilationsSequence>
 class A2BackpropT : public BackpropModelT<T, InOutChannels, InOutChannels>
 {
 	using BackpropModelT<T, InOutChannels, InOutChannels>::trainingContext;
@@ -220,23 +220,39 @@ class A2BackpropT : public BackpropModelT<T, InOutChannels, InOutChannels>
 	template <int... dilationVals, int... kernelSizeVals>
 	struct LayersHelper<KernelSizes<kernelSizeVals...>, Dilations<dilationVals...>>
 	{
-		using type = std::tuple<WaveNetLayerBackpropT<T, InOutChannels, Channels, kernelSizeVals, dilationVals, ActivationType>...>;
+		using type = std::tuple<WaveNetLayerBackpropT<T, InOutChannels, Channels, kernelSizeVals, dilationVals>...>;
+
+		// The layers can't be copied, so they're constructed in place
+		static type Create(ActivationType activationType)
+		{
+			return type(((void)kernelSizeVals, activationType)...);
+		}
 	};
 
-	using Layers = typename LayersHelper<KernelSizeSequence, DilationsSequence>::type;
+	using LayersCreator = LayersHelper<KernelSizeSequence, DilationsSequence>;
+	using Layers = typename LayersCreator::type;
 
 public:
 	Layers layers;
 	static constexpr auto NumLayers = std::tuple_size_v<decltype (layers)>;
-
-	// The per-layer "activation" entry for the .nam config
-	static constexpr std::string_view ActivationJson = NamActivationJson<ActivationType>::Value;
 
 	static constexpr int HeadKernelSize = 16;
 
 	// The head's weights and biases, the last ones in GetWeights() order. The head is linear, so scaling them scales
 	// the model's output.
 	static constexpr size_t NumHeadWeights = (InOutChannels * Channels * HeadKernelSize) + InOutChannels;
+
+	// The activation is the same for every layer. LeakyReLU is the standard A2's. FastTanh is smooth, so it avoids zippering.
+	explicit A2BackpropT(ActivationType activationType = ActivationType::LeakyReLU) :
+		layers(LayersCreator::Create(activationType)),
+		activationType(activationType)
+	{
+	}
+
+	ActivationType GetActivationType() const
+	{
+		return activationType;
+	}
 
 	void Forward(const ChannelRowSpan<T, InOutChannels>& input, const ChannelRowSpan<T, InOutChannels>& output) override
 	{
@@ -432,6 +448,8 @@ public:
 	}
 
 private:
+	ActivationType activationType;
+
 	DenseBackpropT<T, InOutChannels, Channels, false> layerArrayRechannel;
 	ChannelBufferDynamic<T, Channels> layerArrayRechannelOut;
 
@@ -449,10 +467,9 @@ private:
 using A2KernelSizes = std::integer_sequence<int, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 15, 15, 6, 6, 6, 6, 6, 6, 6>;
 using A2Dilations = std::integer_sequence<int, 1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239>;
 
-// The A2 model as trained, by channel count. Activation: LeakyReLUT (standard A2), or FastTanhT (smooth, avoids
-// zippering; exported as "Fasttanh").
+// The A2 model as trained, by channel count
 template <int Channels>
-using A2Model = A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations, LeakyReLUT>;
+using A2Model = A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations>;
 
 template <int Channels>
 using A2Trainer = ModelTrainerT<float, A2Model<Channels>>;
@@ -467,7 +484,8 @@ public:
 
 	// irTaps is the length of the impulse response, or 0 for none. The learning rate is multiplied by irLearningRateScale for
 	// its weights.
-	explicit A2IRBackpropT(size_t irTaps = 0, float irLearningRateScale = 1.0f)
+	explicit A2IRBackpropT(ActivationType activationType = ActivationType::LeakyReLU, size_t irTaps = 0, float irLearningRateScale = 1.0f) :
+		a2(activationType)
 	{
 		if (irTaps > 0)
 			impulseResponse.emplace(irTaps, irLearningRateScale);

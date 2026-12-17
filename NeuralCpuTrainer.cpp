@@ -112,7 +112,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 		return std::nullopt;
 	}
 
-	std::cout << "Activation: " << ModelType::ActivationJson << std::endl;
+	std::cout << "Activation: " << NamActivationJson(a2.GetActivationType()) << std::endl;
 
 	if (inputNoiseDb)
 	{
@@ -131,7 +131,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 
 		try
 		{
-			init = LoadInitModel(initSource->File, numChannels, a2.GetNumWeights(), ModelType::ActivationJson, ir.Taps);
+			init = LoadInitModel(initSource->File, numChannels, a2.GetNumWeights(), a2.GetActivationType(), ir.Taps);
 		}
 		catch (const std::exception& e)
 		{
@@ -216,7 +216,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	trainerInfo["optimizer"] = { { "lr", FloatForJson(trainer.GetLearningRate()) }, { "lr_decay", FloatForJson(trainer.GetLearningRateDecay()) }, { "segment", trainer.GetTrainingSize() }, { "mini_batch", trainer.GetMiniBatchSize() } };
 	trainerInfo["data"] = { { "train_start_seconds", (double)capture.TrainStart / NamSampleRate }, { "validation_seconds", (double)capture.ValidationFrames / NamSampleRate } };
 
-	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo, irTaps);
+	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo, irTaps, a2.GetActivationType());
 }
 
 // Keeps the compiler happy
@@ -262,58 +262,58 @@ static nlohmann::ordered_json PackedTrainerInfo(const std::vector<TrainedModel>&
 
 // Throws std::invalid_argument if the --init file has no usable model for this channel count
 template <int Channels>
-static void CheckInitModel(const nlohmann::json& file, size_t numIRTaps)
+static void CheckInitModel(const nlohmann::json& file, ActivationType activationType, size_t numIRTaps)
 {
 	auto model = std::make_unique<A2Model<Channels>>();
 
-	LoadInitModel(file, Channels, model->GetNumWeights(), A2Model<Channels>::ActivationJson, numIRTaps);
+	LoadInitModel(file, Channels, model->GetNumWeights(), activationType, numIRTaps);
 }
 
 // Checks the --init file against a channel count, so a bad file is reported before any training. Throws
 // std::invalid_argument if it has no usable model for it.
-static void CheckInitModel(const nlohmann::json& file, size_t numChannels, size_t numIRTaps)
+static void CheckInitModel(const nlohmann::json& file, size_t numChannels, ActivationType activationType, size_t numIRTaps)
 {
 	switch (numChannels)
 	{
 		case 1:
-			return CheckInitModel<1>(file, numIRTaps);
+			return CheckInitModel<1>(file, activationType, numIRTaps);
 		case 2:
-			return CheckInitModel<2>(file, numIRTaps);
+			return CheckInitModel<2>(file, activationType, numIRTaps);
 		case 3:
-			return CheckInitModel<3>(file, numIRTaps);
+			return CheckInitModel<3>(file, activationType, numIRTaps);
 		case 4:
-			return CheckInitModel<4>(file, numIRTaps);
+			return CheckInitModel<4>(file, activationType, numIRTaps);
 		case 8:
-			return CheckInitModel<8>(file, numIRTaps);
+			return CheckInitModel<8>(file, activationType, numIRTaps);
 		case 16:
-			return CheckInitModel<16>(file, numIRTaps);
+			return CheckInitModel<16>(file, activationType, numIRTaps);
 	}
 }
 
 using A2Types = std::variant<std::nullptr_t, A2IRTrainer<1>, A2IRTrainer<2>, A2IRTrainer<3>, A2IRTrainer<4>, A2IRTrainer<8>, A2IRTrainer<16>>;
 
 template <int Channels>
-static A2IRTrainer<Channels> MakeTrainer(size_t numThreads, std::mt19937& rand, const IROptions& ir)
+static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir)
 {
-	return A2IRTrainer<Channels>(numThreads, rand, [&] { return std::make_unique<A2IRBackpropT<A2Model<Channels>>>(ir.Taps, ir.LearningRateScale); });
+	return A2IRTrainer<Channels>(numThreads, rand, [&] { return std::make_unique<A2IRBackpropT<A2Model<Channels>>>(activationType, ir.Taps, ir.LearningRateScale); });
 }
 
-A2Types GetTrainer(size_t numChannels, size_t numThreads, std::mt19937& rand, const IROptions& ir)
+A2Types GetTrainer(size_t numChannels, ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir)
 {
 	switch (numChannels)
 	{
 		case 1:
-			return MakeTrainer<1>(numThreads, rand, ir);
+			return MakeTrainer<1>(activationType, numThreads, rand, ir);
 		case 2:
-			return MakeTrainer<2>(numThreads, rand, ir);
+			return MakeTrainer<2>(activationType, numThreads, rand, ir);
 		case 3:
-			return MakeTrainer<3>(numThreads, rand, ir);
+			return MakeTrainer<3>(activationType, numThreads, rand, ir);
 		case 4:
-			return MakeTrainer<4>(numThreads, rand, ir);
+			return MakeTrainer<4>(activationType, numThreads, rand, ir);
 		case 8:
-			return MakeTrainer<8>(numThreads, rand, ir);
+			return MakeTrainer<8>(activationType, numThreads, rand, ir);
 		case 16:
-			return MakeTrainer<16>(numThreads, rand, ir);
+			return MakeTrainer<16>(activationType, numThreads, rand, ir);
 	}
 
 	return nullptr;
@@ -360,6 +360,20 @@ static std::vector<size_t> ParseChannels(const std::string& text)
 	std::sort(channels.begin(), channels.end());
 
 	return channels;
+}
+
+// Parses --activation. Throws std::invalid_argument with a readable message.
+static ActivationType ParseActivation(const std::string& text)
+{
+	const std::string name = LossSpecDetail::ToLower(text);
+
+	if (name == "leakyrelu")
+		return ActivationType::LeakyReLU;
+
+	if (name == "fasttanh")
+		return ActivationType::FastTanh;
+
+	throw std::invalid_argument("\"" + text + "\" isn't supported (supported: leakyrelu and fasttanh)");
 }
 
 int main(int argc, char* argv[])
@@ -436,6 +450,12 @@ int main(int argc, char* argv[])
 		.metavar("<model.nam>")
 		.help(WrapHelp("Start training from this model's weights instead of random ones. It must be an A2 model with the same channel count and activation (from a packed model, the submodel with that channel count is used)"));
 
+	program.add_argument("--activation")
+		.default_value(std::string("leakyrelu"))
+		.nargs(1)
+		.metavar("<name>")
+		.help(WrapHelp("Activation function: leakyrelu (the standard A2's) or fasttanh. fasttanh is smooth, which avoids the texture leakyrelu can add to slowly fading notes, but isn't a standard A2, so some players may not support it or may run it more slowly", "[default: leakyrelu]"));
+
 	program.add_argument("--ir")
 		.nargs(1)
 		.metavar("<taps>")
@@ -503,6 +523,19 @@ int main(int argc, char* argv[])
 	catch (const std::invalid_argument& e)
 	{
 		std::cerr << std::endl << "Invalid --channels: " << e.what() << std::endl;
+
+		return 1;
+	}
+
+	ActivationType activationType;
+
+	try
+	{
+		activationType = ParseActivation(program.get("--activation"));
+	}
+	catch (const std::invalid_argument& e)
+	{
+		std::cerr << std::endl << "Invalid --activation: " << e.what() << std::endl;
 
 		return 1;
 	}
@@ -617,7 +650,7 @@ int main(int argc, char* argv[])
 
 			for (size_t numChannels : channelSizes)
 			{
-				CheckInitModel(initSource->File, numChannels, ir.Taps);
+				CheckInitModel(initSource->File, numChannels, activationType, ir.Taps);
 			}
 		}
 		catch (const std::exception& e)
@@ -692,7 +725,7 @@ int main(int argc, char* argv[])
 		// Each size starts from the same seed, so its model is the same as training that size on its own
 		std::mt19937 rand(seed);
 
-		A2Types modelTrainerObj = GetTrainer(numChannels, numThreads, rand, ir);
+		A2Types modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir);
 
 		// Seeded from the (already copied) trainer seed, so --rand makes the noise repeatable too
 		std::mt19937 noiseRand(rand());
