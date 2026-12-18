@@ -2,12 +2,14 @@
 
 nam-cpu-trainer is a single-executable [neural-amp-modeler](https://github.com/sdatkinson/neural-amp-modeler) trainer with no external dependencies.
 
-It is purely CPU-based - no graphics card is needed. It uses a high-performance, highly portable training implementation based on [cpugrad](https://github.com/mikeoliphant/cpugrad).
+It trains on the CPU - no graphics card is needed - using a high-performance, highly portable training implementation based on [cpugrad](https://github.com/mikeoliphant/cpugrad). The "-gpu" builds can also train on a GPU, with Vulkan (see [GPU training](#gpu-training)).
 
 ## Getting it
 
 Pre-built binaries for Windows x64, Linux x64 and Mac Arm64 can be downloaded from the [Releases](https://github.com/mikeoliphant/nam-cpu-trainer/releases) section. Note that the x64 binaries require a *reasonably* modern
 CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (not intel) Macs and will likely require some fiddling to let Apple's security let you run it.
+
+Windows and Linux each have two downloads: the standard one, and one with "-gpu" in its name that can also train on the GPU (see [GPU training](#gpu-training)). The Windows GPU build runs fine on machines without Vulkan, training on the CPU. The Linux GPU build needs the Vulkan loader (`libvulkan.so.1`) installed to start at all, so use the standard build if you don't have it.
 
 ## Performance
 
@@ -30,7 +32,7 @@ Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output
                        [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
                        [--lr <learningRate>] [--lr-decay <decay>] [--init <model.nam>]
                        [--activation <name>] [--ir <taps>] [--ir-lr-scale <scale>]
-                       [--stop-file <path>] [--metadata <key=value>]...
+                       [--gpu] [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                  shows help message and exits
@@ -53,8 +55,11 @@ Optional arguments:
                                   mse - mean squared error
                                   esr - error-to-signal ratio
                                   mrstft - multi-resolution STFT (sc = spectral convergence
-                                    weight, logmag = log-magnitude weight)
-                                    defaults: sc=0 logmag=1 [default: "mse:1,mrstft:0.0005"]
+                                    weight, logmag = log-magnitude weight, floor = level in
+                                    dBFS below which log-magnitude errors fade out, -300 for
+                                    none)
+                                    defaults: sc=0 logmag=1 floor=-300
+                                [default: "mse:1,mrstft:0.0005"]
   --lr <learningRate>         Starting learning rate (see --lr-decay). A lower rate (e.g. 0.001)
                               can suit --init, which otherwise starts training with large steps
                               that can move it away from a good starting model [default: 0.004]
@@ -75,6 +80,8 @@ Optional arguments:
                               model, which needs a player that supports those (off by default)
   --ir-lr-scale <scale>       Learning rate for the --ir impulse response, as a fraction of --lr
                               (by default sqrt(16 / taps), so 0.25 for 256 taps)
+  --gpu                       Train on the GPU (Vulkan), in the "-gpu" builds. Validation still
+                              runs on the CPU threads. Not with --ir yet
   --stop-file <path>          Stop training after the epoch in which this file appears, as with
                               ctrl-c (keeping the best epoch so far, and writing the model). The
                               file is removed when it's used, and must not exist at the start.
@@ -105,6 +112,24 @@ If an epoch has a new low ESR, you will see a "*" at the end of the line. This m
 To end training early while still producing a model, hit "Ctrl-C". This will stop training after the current epoch ends, keeping the best epoch so far. When training a packed model, any remaining model sizes are skipped, and the models trained so far are written: a packed model if there are two or more, otherwise a single model. Hitting "Ctrl-C" again before training has stopped will immediately abort training - but will **not** create a model.
 
 When there's no console to press Ctrl-C in (for example, a run started in the background or by a script), give a stop file with `--stop-file <path>`. Creating that file stops training after the current epoch, the same way as Ctrl-C. The file is removed when it's used, and must not exist when training starts.
+
+### GPU training
+
+The "-gpu" builds can train on the GPU with `--gpu`:
+
+```
+nam-cpu-trainer -i input.wav -o output.wav -e 100 --gpu
+```
+
+It needs a GPU whose driver supports Vulkan 1.2, which current AMD, NVIDIA and Intel drivers do. The GPU used is printed at the start of training. If there's no usable GPU, training stops with an error rather than falling back to the CPU.
+
+The mini-batches train on the GPU, while the CPU threads still run validation after each epoch. The default loss (MSE and MR-STFT) and MSE alone run entirely on the GPU. Other losses (such as `esr`, or MR-STFT with `sc`) are computed on the CPU between the GPU's steps, which works, but is slower.
+
+For the MR-STFT loss, the target's spectra are computed once at the start, on the CPU, and kept in GPU memory: about 0.9 GB for the standard input file. If the GPU doesn't have room for them, a message says so and the loss is computed on the CPU instead.
+
+For example, on an AMD Radeon RX 6700, an epoch takes about 0.3 seconds for the 3 channel model and 0.8 seconds for the 8 channel model, so a packed model trains for 200 epochs in about 3.5 minutes.
+
+The GPU computes in a different order than the CPU, so a GPU run doesn't give the same model as a CPU run with the same seed, though the quality is comparable. `--ir` isn't supported on the GPU yet.
 
 ### Packed models
 
@@ -192,6 +217,16 @@ Values are stored as strings. NAM's standard metadata keys are `name`, `modeled_
 The random seed is printed at the start of training. Re-running with `-r <seed>` and the same other settings (including the number of threads) reproduces the same model.
 
 The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), the impulse response's length and learning rate scale (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training/validation regions.
+
+## Building
+
+nam-cpu-trainer builds with CMake, from a recursive clone (`git clone --recursive`). The GPU support is built when the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) is found:
+
+- Windows: install the Vulkan SDK, which sets the `VULKAN_SDK` environment variable.
+- Linux: install the Vulkan headers and loader, and `glslc` (on Ubuntu, `sudo apt install libvulkan-dev glslc`).
+- macOS: the GPU support is untested there, so it's only built when asked for with `-DCPUGRAD_GPU=ON`, after running the macOS Vulkan SDK's `setup-env.sh`.
+
+`-DCPUGRAD_GPU=OFF` builds without it, and `-DCPUGRAD_GPU=ON` makes a missing SDK an error. The CMake output says which way it went.
 
 ## Functionality
 
