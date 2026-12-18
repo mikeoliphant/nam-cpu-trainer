@@ -6,6 +6,7 @@
 #include "FftConv1D.h"
 #include "ImpulseResponse.h"
 #include "Activation.h"
+#include "CpuBackend.h"
 #include "TemplateHelper.h"
 
 #include <optional>
@@ -27,20 +28,29 @@ inline std::string_view NamActivationJson(ActivationType activationType)
 	return R"({ "type": "LeakyReLU", "negative_slope": 0.01 })";
 }
 
-template <typename T, int ConditionSize, int Channels, int KernelSize, int Dilation>
-class WaveNetLayerBackpropT : public BackpropModelT<T, Channels, Channels>
+// Backend is the modules and spans it is built from: cpugrad's (CpuBackendT), or the GPU's (gpugrad's GpuBackend)
+template <typename T, int ConditionSize, int Channels, int KernelSize, int Dilation, typename Backend = CpuBackendT<T>>
+class WaveNetLayerBackpropT : public Backend::template Model<Channels, Channels>
 {
+	using Base = typename Backend::template Model<Channels, Channels>;
+
+	template <int C>
+	using Span = typename Backend::template Span<C>;
+
+	template <int C>
+	using Buffer = typename Backend::template Buffer<C>;
+
 public:
-	using BackpropModelT<T, Channels, Channels>::Forward;
-	using BackpropModelT<T, Channels, Channels>::Backward;
-	using BackpropModelT<T, Channels, Channels>::trainingContext;
+	using Base::Forward;
+	using Base::Backward;
+	using Base::trainingContext;
 
 	explicit WaveNetLayerBackpropT(ActivationType activationType) :
 		activation(activationType)
 	{
 	}
 
-	void Forward(const ChannelRowSpan<T, Channels>& input, const ChannelRowSpan<T, ConditionSize>& condition, const ChannelRowSpan<T, Channels>& output, const ChannelRowSpan<T, Channels>& headOutput)
+	void Forward(const Span<Channels>& input, const Span<ConditionSize>& condition, const Span<Channels>& output, const Span<Channels>& headOutput)
 	{
 		assert(input.GetNumCols() == (output.GetNumCols() + GetReceptiveField()));
 
@@ -49,16 +59,13 @@ public:
 		const size_t numSamplesOut = input.GetNumCols() - conv.GetReceptiveField();
 
 		// Layer output: 1x1 of the activation, plus the residual input
-		oneByOne.Forward(activationOut, output);
-
-		auto outputMap = output.GetEigenMap();
 		size_t inputOffset = input.GetNumCols() - numSamplesOut;
-		outputMap.noalias() += input.Slice(inputOffset, numSamplesOut).GetEigenMapConst();
+		Backend::DenseForwardAdd(oneByOne, activationOut, output, input.Slice(inputOffset, numSamplesOut));
 	}
 
 	// Forward without the layer output, for the last layer, whose output nothing uses (only its contribution to the
 	// head). The matching backward pass is BackwardNoLayerOutput().
-	void ForwardNoLayerOutput(const ChannelRowSpan<T, Channels>& input, const ChannelRowSpan<T, ConditionSize>& condition, const ChannelRowSpan<T, Channels>& headOutput)
+	void ForwardNoLayerOutput(const Span<Channels>& input, const Span<ConditionSize>& condition, const Span<Channels>& headOutput)
 	{
 		const size_t numSamplesIn = input.GetNumCols();
 		const size_t numSamplesOut = numSamplesIn - conv.GetReceptiveField();
@@ -79,46 +86,34 @@ public:
 
 		conv.Forward(input, preActivation);
 
-		activation.Forward(preActivation, activationOut);
-
-		const size_t headOutputSamples = headOutput.GetNumCols();
-
-		auto headOutputMap = headOutput.GetEigenMap();
-		headOutputMap.noalias() += activationOut.Slice(numSamplesOut - headOutputSamples, headOutputSamples).GetEigenMapConst();
+		// The activation's last columns also go to the head
+		Backend::ActivationForwardAddTail(activation, preActivation, activationOut, headOutput);
 	}
 
-	void Backward(const ChannelRowSpan<T, Channels>& input, const ChannelRowSpan<T, ConditionSize>& condition, const ChannelRowSpan<T, Channels>& dOutput, const ChannelRowSpan<T, Channels>& dHeadOutput, const ChannelRowSpan<T, Channels>& dInput)
+	void Backward(const Span<Channels>& input, const Span<ConditionSize>& condition, const Span<Channels>& dOutput, const Span<Channels>& dHeadOutput, const Span<Channels>& dInput)
 	{
 		assert((input.GetNumCols() == (dOutput.GetNumCols() + GetReceptiveField())) && (dInput.GetNumCols() == dInput.GetNumCols()));
 
 		const size_t numSamplesIn = dInput.GetNumCols();
 		const size_t numSamplesOut = numSamplesIn - conv.GetReceptiveField();
 
-		// Doing the skip connection first means we don't need to clear dInput
-		size_t inputOffset = dInput.GetNumCols() - numSamplesOut;
-		auto dInputValidMap = dInput.Slice(inputOffset, numSamplesOut).GetEigenMap();
-		dInputValidMap.noalias() = dOutput.GetEigenMapConst();
-		dInput.Slice(0, inputOffset).SetZero(); // clear receptive field samples
-
 		auto scratch = trainingContext->GetBufferArena().template GetScratchBuffer<Channels>(numSamplesOut);
 
-		oneByOne.Backward(activationOut, dOutput, scratch);
-
-		const size_t headOutputSize = dHeadOutput.GetNumCols();	// dHeadOutput is always smaller
-		auto dOneByOneOutMap = scratch.Slice(numSamplesOut - headOutputSize, headOutputSize).GetEigenMap();
-		dOneByOneOutMap.noalias() += dHeadOutput.GetEigenMapConst();
+		// The 1x1's input gradient, plus the head's gradient in its last columns (dHeadOutput is always smaller)
+		Backend::DenseBackwardAdd(oneByOne, activationOut, dOutput, scratch, dHeadOutput);
 
 		ActivationBackward(0, numSamplesOut, scratch, scratch);	// activation backward can be done in place
 
 		size_t conditionOffset = condition.GetNumCols() - numSamplesOut;
 		conditionMixIn.BackwardNoDInput(condition.Slice(conditionOffset, numSamplesOut), scratch);
 
-		conv.Backward(input, scratch, dInput);
+		// The conv's input gradient, plus the skip connection's (dOutput) in the last columns
+		Backend::Conv1DBackwardAdd(conv, input, scratch, dInput, dOutput);
 
 		trainingContext->GetBufferArena().FreeScratchBuffer(scratch);
 	}
 
-	void BackwardNoLayerOutput(const ChannelRowSpan<T, Channels>& input, const ChannelRowSpan<T, ConditionSize>& condition, const ChannelRowSpan<T, Channels>& dHeadOutput, const ChannelRowSpan<T, Channels>& dInput)
+	void BackwardNoLayerOutput(const Span<Channels>& input, const Span<ConditionSize>& condition, const Span<Channels>& dHeadOutput, const Span<Channels>& dInput)
 	{
 		assert(input.GetNumCols() == dInput.GetNumCols());
 
@@ -175,9 +170,9 @@ public:
 	}
 
 
-	void SetTrainingContext(TrainingContextT<T>* context) override
+	void SetTrainingContext(typename Backend::Context* context) override
 	{
-		BackpropModelT<T, Channels, Channels>::SetTrainingContext(context);
+		Base::SetTrainingContext(context);
 
 		conv.SetTrainingContext(context);
 		conditionMixIn.SetTrainingContext(context);
@@ -186,7 +181,7 @@ public:
 
 private:
 	// Activation gradient for columns [startCol, startCol + numCols) of this layer's activation
-	void ActivationBackward(size_t startCol, size_t numCols, const ChannelRowSpan<T, Channels>& dOutput, const ChannelRowSpan<T, Channels>& dInput)
+	void ActivationBackward(size_t startCol, size_t numCols, const Span<Channels>& dOutput, const Span<Channels>& dInput)
 	{
 		if (activation.CanBackwardFromOutput())
 			activation.BackwardFromOutput(activationOut.Slice(startCol, numCols), dOutput, dInput);
@@ -194,18 +189,25 @@ private:
 			activation.Backward(convOut.Slice(startCol, numCols), dOutput, dInput);
 	}
 
-	Conv1DBackpropT<T, Channels, Channels, KernelSize, true, Dilation> conv;
-	ChannelBufferDynamic<T, Channels> convOut;	// only used if the activation's backward needs the pre-activation values
-	DenseBackpropT<T, ConditionSize, Channels, false> conditionMixIn;
-	ActivationT<T, Channels> activation;
-	ChannelBufferDynamic<T, Channels> activationOut;
-	DenseBackpropT<T, Channels, Channels, true> oneByOne;
+	typename Backend::template Conv1D<Channels, Channels, KernelSize, true, Dilation> conv;
+	Buffer<Channels> convOut;	// only used if the activation's backward needs the pre-activation values
+	typename Backend::template Dense<ConditionSize, Channels, false> conditionMixIn;
+	typename Backend::template Activation<Channels> activation;
+	Buffer<Channels> activationOut;
+	typename Backend::template Dense<Channels, Channels, true> oneByOne;
 };
 
-template <typename T, int InOutChannels, int Channels, typename KernelSizeSequence, typename DilationsSequence>
-class A2BackpropT : public BackpropModelT<T, InOutChannels, InOutChannels>
+template <typename T, int InOutChannels, int Channels, typename KernelSizeSequence, typename DilationsSequence, typename Backend = CpuBackendT<T>>
+class A2BackpropT : public Backend::template Model<InOutChannels, InOutChannels>
 {
-	using BackpropModelT<T, InOutChannels, InOutChannels>::trainingContext;
+	using Base = typename Backend::template Model<InOutChannels, InOutChannels>;
+	using Base::trainingContext;
+
+	template <int C>
+	using Span = typename Backend::template Span<C>;
+
+	template <int C>
+	using Buffer = typename Backend::template Buffer<C>;
 
 	template <typename, typename>
 	struct LayersHelper
@@ -220,7 +222,7 @@ class A2BackpropT : public BackpropModelT<T, InOutChannels, InOutChannels>
 	template <int... dilationVals, int... kernelSizeVals>
 	struct LayersHelper<KernelSizes<kernelSizeVals...>, Dilations<dilationVals...>>
 	{
-		using type = std::tuple<WaveNetLayerBackpropT<T, InOutChannels, Channels, kernelSizeVals, dilationVals>...>;
+		using type = std::tuple<WaveNetLayerBackpropT<T, InOutChannels, Channels, kernelSizeVals, dilationVals, Backend>...>;
 
 		// The layers can't be copied, so they're constructed in place
 		static type Create(ActivationType activationType)
@@ -254,7 +256,7 @@ public:
 		return activationType;
 	}
 
-	void Forward(const ChannelRowSpan<T, InOutChannels>& input, const ChannelRowSpan<T, InOutChannels>& output) override
+	void Forward(const Span<InOutChannels>& input, const Span<InOutChannels>& output) override
 	{
 		assert(input.GetNumCols() == (output.GetNumCols() + GetReceptiveField()));
 
@@ -287,7 +289,7 @@ public:
 			{
 				auto& layer = std::get<layerIndex>(layers);
 
-				ChannelBufferDynamic<T, Channels>* layerInputPtr;
+				Buffer<Channels>* layerInputPtr;
 
 				if constexpr (layerIndex == 0)
 					layerInputPtr = &layerArrayRechannelOut;
@@ -305,18 +307,16 @@ public:
 
 		oneByOne.Forward(headOutput, output);
 
-		auto outputMap = output.GetEigenMap();
-		outputMap *= headScale;
+		Backend::Scale(output, headScale);
 	}
 
-	void Backward(const ChannelRowSpan<T, InOutChannels>& input, const ChannelRowSpan<T, InOutChannels>& dOutput, const ChannelRowSpan<T, InOutChannels>& dInput) override
+	void Backward(const Span<InOutChannels>& input, const Span<InOutChannels>& dOutput, const Span<InOutChannels>& dInput) override
 	{
 		(void)dInput;
 
 		size_t currentSize = dOutput.GetNumCols();
 
-		auto dOutputMap = dOutput.GetEigenMap();
-		dOutputMap *= headScale;
+		Backend::Scale(dOutput, headScale);
 
 		currentSize += oneByOne.GetReceptiveField();
 
@@ -327,7 +327,7 @@ public:
 
 		trainingContext->GetBufferArena().template GetBuffer<Channels>(dLastLayerOut, input.GetNumCols());
 		trainingContext->GetBufferArena().template GetBuffer<Channels>(dCurrentLayerOut, input.GetNumCols());
-		ChannelBufferDynamic<T, Channels> dTmpLayerOut;
+		Buffer<Channels> dTmpLayerOut;
 
 		size_t lastLayerSize = currentSize;
 
@@ -422,9 +422,9 @@ public:
 		return this->headScale;
 	}
 
-	void SetTrainingContext(TrainingContextT<T>* context) override
+	void SetTrainingContext(typename Backend::Context* context) override
 	{
-		BackpropModelT<T, InOutChannels, InOutChannels>::SetTrainingContext(context);
+		Base::SetTrainingContext(context);
 
 		layerArrayRechannel.SetTrainingContext(context);
 		ForEachIndex<NumLayers>([&](auto layerIndex)
@@ -450,17 +450,17 @@ public:
 private:
 	ActivationType activationType;
 
-	DenseBackpropT<T, InOutChannels, Channels, false> layerArrayRechannel;
-	ChannelBufferDynamic<T, Channels> layerArrayRechannelOut;
+	typename Backend::template Dense<InOutChannels, Channels, false> layerArrayRechannel;
+	Buffer<Channels> layerArrayRechannelOut;
 
-	ChannelBufferDynamic<T, Channels> layerOuts[NumLayers];
+	Buffer<Channels> layerOuts[NumLayers];
 
-	ChannelBufferDynamic<T, Channels> dLastLayerOut;
-	ChannelBufferDynamic<T, Channels> dCurrentLayerOut;
+	Buffer<Channels> dLastLayerOut;
+	Buffer<Channels> dCurrentLayerOut;
 
-	ChannelBufferDynamic<T, Channels> headOutput;
-	AutoConv1DBackpropT<T, Channels, InOutChannels, HeadKernelSize, true> oneByOne;	// uses FFTs if HeadKernelSize is long
-	ChannelBufferDynamic<T, Channels> dHeadRechannelOut;
+	Buffer<Channels> headOutput;
+	typename Backend::template AutoConv1D<Channels, InOutChannels, HeadKernelSize, true> oneByOne;	// uses FFTs if HeadKernelSize is long
+	Buffer<Channels> dHeadRechannelOut;
 	float headScale = 0.01f;	// matches NAM's head_scale
 };
 

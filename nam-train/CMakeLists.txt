@@ -17,6 +17,7 @@ endif()
 
 set(SOURCES
 	NAM.h
+	NAMGpu.h
 	a2json.h
 	Util.h
 	Audio.h
