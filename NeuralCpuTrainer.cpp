@@ -308,7 +308,7 @@ static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t n
 #ifdef NCT_GPU
 		trainer.SetMiniBatchTrainer(MakeA2GpuTrainer<Channels>(trainer, activationType));
 #else
-		throw std::runtime_error("this build of nam-cpu-trainer has no GPU support (build with NCT_GPU)");
+		throw std::runtime_error("this build of nam-cpu-trainer has no GPU support (build it with the Vulkan SDK installed)");
 #endif
 	}
 
