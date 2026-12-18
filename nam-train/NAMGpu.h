@@ -1,0 +1,29 @@
+#pragma once
+
+// The A2 model on the GPU: NAM.h's model code, on gpugrad's backend. Needs cpugrad built with CPUGRAD_GPU (link the
+// gpugrad target).
+
+#include "NAM.h"
+#include "GpuMiniBatchTrainer.h"
+
+template <int Channels>
+using A2GpuModel = A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations, gpugrad::GpuBackend>;
+
+// Trains a trainer's mini-batches on the GPU, for a trainer whose model is the same A2 model (with no impulse
+// response). Throws std::runtime_error if there's no usable GPU.
+template <int Channels, typename ModelTrainer>
+std::unique_ptr<MiniBatchTrainerT<float>> MakeA2GpuTrainer(ModelTrainer& trainer, ActivationType activationType)
+{
+	using Model = A2GpuModel<Channels>;
+
+	auto model = std::make_unique<Model>(activationType);
+
+	const size_t windowSamples = trainer.GetTrainingSize() + trainer.GetReceptiveField();
+
+	// Device memory, in buffers the size of a window: the rechannel output, the layer outputs, each layer's activation
+	// (and pre-activation, for activations that need it), the head and the backward pass's buffers, with room for
+	// the scratch buffers
+	const size_t floatsPerWindow = ((3 * Model::NumLayers) + 8) * Channels * (windowSamples + 16);
+
+	return std::make_unique<gpugrad::GpuMiniBatchTrainerT<Model>>(std::move(model), trainer.GetMiniBatchSize(), windowSamples, floatsPerWindow);
+}

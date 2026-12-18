@@ -34,6 +34,13 @@ endif()
 
 set(BUILD_NAMCORE OFF CACHE BOOL "") 
 
+# GPU training (--gpu), with cpugrad's Vulkan backend. Needs the Vulkan SDK.
+option(NCT_GPU "Build with GPU (Vulkan) training" OFF)
+
+if (NCT_GPU)
+	set(CPUGRAD_GPU ON CACHE BOOL "" FORCE)
+endif()
+
 add_subdirectory(deps/cpugrad cpugrad)
 add_subdirectory(deps/AudioDecode AudioDecode)
 
@@ -51,6 +58,11 @@ target_compile_definitions(nam-cpu-trainer PRIVATE NCT_VERSION_STRING="${PROJECT
 
 target_include_directories(nam-cpu-trainer SYSTEM PRIVATE deps/argparse/include/argparse)
 target_link_libraries(nam-cpu-trainer PRIVATE nam-train)
+
+if (NCT_GPU)
+	target_compile_definitions(nam-cpu-trainer PRIVATE NCT_GPU)
+	target_link_libraries(nam-cpu-trainer PRIVATE gpugrad)
+endif()
 
 source_group(nam-cpu-trainer FILES ${SOURCES})
 

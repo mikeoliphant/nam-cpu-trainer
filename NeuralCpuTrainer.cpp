@@ -14,6 +14,11 @@
 #include "argparse.hpp"
 #include "ModelTrainer.h"
 #include "NAM.h"
+
+#ifdef NCT_GPU
+#include "NAMGpu.h"
+#endif
+
 #include "Dataset.h"
 #include "Capture.h"
 #include "NamFile.h"
@@ -292,28 +297,40 @@ static void CheckInitModel(const nlohmann::json& file, size_t numChannels, Activ
 
 using A2Types = std::variant<std::nullptr_t, A2IRTrainer<1>, A2IRTrainer<2>, A2IRTrainer<3>, A2IRTrainer<4>, A2IRTrainer<8>, A2IRTrainer<16>>;
 
+// gpu: train the mini-batches on the GPU (the CPU threads still do validation). Throws std::runtime_error if that isn't possible.
 template <int Channels>
-static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir)
+static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu)
 {
-	return A2IRTrainer<Channels>(numThreads, rand, [&] { return std::make_unique<A2IRBackpropT<A2Model<Channels>>>(activationType, ir.Taps, ir.LearningRateScale); });
+	A2IRTrainer<Channels> trainer(numThreads, rand, [&] { return std::make_unique<A2IRBackpropT<A2Model<Channels>>>(activationType, ir.Taps, ir.LearningRateScale); });
+
+	if (gpu)
+	{
+#ifdef NCT_GPU
+		trainer.SetMiniBatchTrainer(MakeA2GpuTrainer<Channels>(trainer, activationType));
+#else
+		throw std::runtime_error("this build of nam-cpu-trainer has no GPU support (build with NCT_GPU)");
+#endif
+	}
+
+	return trainer;
 }
 
-A2Types GetTrainer(size_t numChannels, ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir)
+A2Types GetTrainer(size_t numChannels, ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu)
 {
 	switch (numChannels)
 	{
 		case 1:
-			return MakeTrainer<1>(activationType, numThreads, rand, ir);
+			return MakeTrainer<1>(activationType, numThreads, rand, ir, gpu);
 		case 2:
-			return MakeTrainer<2>(activationType, numThreads, rand, ir);
+			return MakeTrainer<2>(activationType, numThreads, rand, ir, gpu);
 		case 3:
-			return MakeTrainer<3>(activationType, numThreads, rand, ir);
+			return MakeTrainer<3>(activationType, numThreads, rand, ir, gpu);
 		case 4:
-			return MakeTrainer<4>(activationType, numThreads, rand, ir);
+			return MakeTrainer<4>(activationType, numThreads, rand, ir, gpu);
 		case 8:
-			return MakeTrainer<8>(activationType, numThreads, rand, ir);
+			return MakeTrainer<8>(activationType, numThreads, rand, ir, gpu);
 		case 16:
-			return MakeTrainer<16>(activationType, numThreads, rand, ir);
+			return MakeTrainer<16>(activationType, numThreads, rand, ir, gpu);
 	}
 
 	return nullptr;
@@ -468,6 +485,10 @@ int main(int argc, char* argv[])
 		.help(WrapHelp("Learning rate for the --ir impulse response, as a fraction of --lr (by default sqrt(16 / taps), so 0.25 for 256 taps)"))
 		.scan<'g', float>();
 
+	program.add_argument("--gpu")
+		.flag()
+		.help(WrapHelp("Train on the GPU (Vulkan). Validation still runs on the CPU threads. Not with --ir yet"));
+
 	program.add_argument("--stop-file")
 		.nargs(1)
 		.metavar("<path>")
@@ -542,6 +563,8 @@ int main(int argc, char* argv[])
 
 	size_t numThreads = program.is_used("--threads") ? (size_t)program.get<int>("--threads") : 0;
 
+	const bool gpu = program.get<bool>("--gpu");
+
 	size_t maxEpochs = ((size_t)program.get<int>("--epochs"));
 
 	const float learningRate = program.get<float>("--lr");
@@ -598,6 +621,13 @@ int main(int argc, char* argv[])
 
 			return 1;
 		}
+	}
+
+	if (gpu && (ir.Taps > 0))
+	{
+		std::cerr << std::endl << "Invalid --ir: the GPU (--gpu) can't train an impulse response yet" << std::endl;
+
+		return 1;
 	}
 
 	// Always use an explicit seed, so it can be recorded in the model and the run reproduced
@@ -725,7 +755,18 @@ int main(int argc, char* argv[])
 		// Each size starts from the same seed, so its model is the same as training that size on its own
 		std::mt19937 rand(seed);
 
-		A2Types modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir);
+		A2Types modelTrainerObj;
+
+		try
+		{
+			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, gpu);
+		}
+		catch (const std::runtime_error& e)
+		{
+			std::cerr << std::endl << "Can't train on the GPU: " << e.what() << std::endl;
+
+			return 1;
+		}
 
 		// Seeded from the (already copied) trainer seed, so --rand makes the noise repeatable too
 		std::mt19937 noiseRand(rand());
