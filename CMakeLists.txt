@@ -51,6 +51,12 @@ add_executable(nam-cpu-trainer ${SOURCES})
 
 target_compile_definitions(nam-cpu-trainer PRIVATE NCT_VERSION_STRING="${PROJECT_VERSION}")
 
+# One trainer for each channel count and activation (and with gpugrad, a GPU trainer for each too) is more sections
+# than an MSVC object file allows by default
+if (MSVC)
+	target_compile_options(nam-cpu-trainer PRIVATE /bigobj)
+endif()
+
 target_include_directories(nam-cpu-trainer SYSTEM PRIVATE deps/argparse/include/argparse)
 target_link_libraries(nam-cpu-trainer PRIVATE nam-train)
 

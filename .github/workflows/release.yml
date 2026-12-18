@@ -67,7 +67,9 @@ jobs:
 
     - name: Add Archive
       working-directory: ${{github.workspace}}/build
-      run: tar -czf ${{ env.ARCHIVE_NAME }} nam-cpu-trainer
+      run: |
+        cp ../LICENSE ../THIRD-PARTY-NOTICES.txt ../dist/README.txt .
+        tar -czf ${{ env.ARCHIVE_NAME }} nam-cpu-trainer LICENSE THIRD-PARTY-NOTICES.txt README.txt
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1
@@ -110,7 +112,7 @@ jobs:
         cmake --build . --config=release -j4
 
     - name: Add Archive
-      run: Compress-Archive -Path ${{github.workspace}}\build\Release\nam-cpu-trainer.exe -Destination ${{ env.ARCHIVE_NAME }}
+      run: Compress-Archive -Path ${{github.workspace}}\build\Release\nam-cpu-trainer.exe, ${{github.workspace}}\LICENSE, ${{github.workspace}}\THIRD-PARTY-NOTICES.txt, ${{github.workspace}}\dist\README.txt -Destination ${{ env.ARCHIVE_NAME }}
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1
@@ -142,7 +144,8 @@ jobs:
       working-directory: ${{github.workspace}}/build
       run: |
         codesign --force --sign - nam-cpu-trainer
-        tar -czf ${{ env.ARCHIVE_NAME }} nam-cpu-trainer
+        cp ../LICENSE ../THIRD-PARTY-NOTICES.txt ../dist/README.txt .
+        tar -czf ${{ env.ARCHIVE_NAME }} nam-cpu-trainer LICENSE THIRD-PARTY-NOTICES.txt README.txt
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1

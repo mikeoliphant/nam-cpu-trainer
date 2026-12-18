@@ -1,0 +1,50 @@
+nam-cpu-trainer
+===============
+
+A single-executable trainer for Neural Amp Modeler (NAM) A2 models. It trains on the CPU, and the "-gpu" builds can
+also train on the GPU.
+
+Source, documentation and releases: https://github.com/mikeoliphant/nam-cpu-trainer
+
+
+Usage
+-----
+
+    nam-cpu-trainer --input <input.wav> --output <output.wav> [options]
+
+--input is the training signal played through the device (such as NAM's standard input file), and --output is the
+recording of the device. The trained model is written next to the output file, with the same name and a .nam
+extension.
+
+Some common options (run "nam-cpu-trainer --help" for all of them):
+
+    -c, --channels <list>   Model size: "3,8" (the default) trains a 3 and an 8 channel model and packs them into one
+                            .nam file, like NAM's standard A2. A single number writes a plain model.
+    -e, --epochs <count>    Maximum number of epochs to train for (default 1000)
+    -t, --threads <count>   Number of CPU threads (defaults to the number of physical cores)
+    --gpu                   Train on the GPU (in the "-gpu" builds)
+
+
+GPU builds
+----------
+
+The builds with "-gpu" in their archive name can train on the GPU with --gpu. That needs a GPU driver with Vulkan
+1.2 support (current AMD, NVIDIA and Intel drivers have it).
+
+  - Windows: the GPU build also runs without Vulkan, and trains on the CPU unless --gpu is given.
+  - Linux: the GPU build needs the Vulkan loader (libvulkan.so.1, from your distribution's libvulkan1 or vulkan-loader
+    package) to start at all. Use the non-GPU build if you don't have it.
+
+
+Requirements
+------------
+
+  - Windows and Linux x64: a CPU with AVX2 (x86-64-v3).
+  - Mac: Apple Silicon (arm64) only. macOS may need you to allow the program to run, since it isn't notarized.
+
+
+License
+-------
+
+nam-cpu-trainer is licensed under the GNU General Public License v3 (see LICENSE). The third-party code built into it
+and its licenses are listed in THIRD-PARTY-NOTICES.txt.
