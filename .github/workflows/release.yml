@@ -5,6 +5,7 @@ on:
 
 env:
   BUILD_TYPE: Release
+  VULKAN_SDK_VERSION: 1.4.370.0
   
 jobs:
   create_release:
@@ -28,16 +29,27 @@ jobs:
           tag_name: ${{github.ref}}
           release_name: Release ${{github.ref}}
 
+  # Each with and without GPU training (--gpu). The GPU build needs the Vulkan loader (libvulkan.so.1) to start.
   build-linux-x64:
-    name: Build Linux x64
+    name: Build Linux x64${{ matrix.gpu && ' GPU' || '' }}
     needs: create_release
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        gpu: [false, true]
     env:
-      ARCHIVE_NAME: nam-cpu-trainer-linux-x64v3.tgz
+      ARCHIVE_NAME: nam-cpu-trainer-linux-x64v3${{ matrix.gpu && '-gpu' || '' }}.tgz
     steps:
     - uses: actions/checkout@v3.3.0
       with:
         submodules: recursive
+
+    - if: matrix.gpu
+      name: Install Vulkan headers, loader and glslc
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libvulkan-dev glslc
+
 
     - name: Setup Clang
       uses: egor-tensin/setup-clang@v2
@@ -50,7 +62,7 @@ jobs:
         CXX: clang++
         CXXFLAGS: "-static-libstdc++ -static-libgcc"
       run: |
-        cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DTARGET_ARCH=x86-64-v3
+        cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=${{ matrix.gpu && 'ON' || 'OFF' }}
         cmake --build . --config $BUILD_TYPE -j4
 
     - name: Add Archive
@@ -67,21 +79,34 @@ jobs:
         asset_name: ${{ env.ARCHIVE_NAME }}
         asset_content_type: application/tgz
 
+  # The GPU build delay-loads the Vulkan loader, so it also starts (and trains on the CPU) without one
   build-windows:
-    name: Build Windows
+    name: Build Windows${{ matrix.gpu && ' GPU' || '' }}
     needs: create_release
     runs-on: windows-latest
+    strategy:
+      matrix:
+        gpu: [false, true]
     env:
-      ARCHIVE_NAME: nam-cpu-trainer-win-x64v3.zip
+      ARCHIVE_NAME: nam-cpu-trainer-win-x64v3${{ matrix.gpu && '-gpu' || '' }}.zip
     steps:
     - uses: actions/checkout@v3.3.0
       with:
         submodules: recursive
-    
+
+    - if: matrix.gpu
+      name: Install Vulkan SDK
+      shell: pwsh
+      run: |
+        $installer = "$env:RUNNER_TEMP\vulkansdk.exe"
+        Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe" -OutFile $installer
+        Start-Process -FilePath $installer -ArgumentList '--root', 'C:\VulkanSDK', '--accept-licenses', '--default-answer', '--confirm-command', 'install' -Wait -NoNewWindow
+        "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+
     - name: Build
       working-directory: ${{github.workspace}}/build
       run: |
-        cmake.exe -G "Visual Studio 18 2026" -A x64  -T ClangCL -DTARGET_ARCH=x86-64-v3 ..
+        cmake.exe -G "Visual Studio 18 2026" -A x64  -T ClangCL -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=${{ matrix.gpu && 'ON' || 'OFF' }} ..
         cmake --build . --config=release -j4
 
     - name: Add Archive
