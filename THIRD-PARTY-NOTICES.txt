@@ -7,6 +7,9 @@ This file covers the third-party code built into the release binaries. NeuralAud
 RTNeural (BUILD_NAMCORE and BUILD_RTNEURAL off), so neither is included, though NeuralAudio's own models are based on
 NAM Core's (see below). The Vulkan headers are built into the GPU builds only; the Vulkan loader is not included.
 
+The GUI (NamTrainerGui, in the gui folder of the Windows and Linux releases) is self-contained: its own third-party
+licenses (UILayout and the packages it uses, and the .NET runtime) are in gui/licenses.
+
 Kept by hand: when a dependency is added, removed or changes its license, update this file.
 
 ===============================================================================

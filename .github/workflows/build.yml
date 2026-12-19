@@ -35,6 +35,14 @@ jobs:
       run: |
         cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=ON
         cmake --build . --config $BUILD_TYPE -j4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Build GUI
+      run: dotnet build gui/NamTrainerGui.slnx -c Release
         
   build-windows:
     name: Build Windows
@@ -57,3 +65,11 @@ jobs:
       run: |
         cmake.exe -G "Visual Studio 18 2026" -A x64 -DCPUGRAD_GPU=ON ..
         cmake --build . --config=release -j4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Build GUI
+      run: dotnet build gui/NamTrainerGui.slnx -c Release
