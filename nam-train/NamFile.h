@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+// SPDX-License-Identifier: GPL-3.0-only
+
 #pragma once
 
 // Reading and writing A2 .nam files: starting weights from an existing model, and the JSON for a trained model, plain or

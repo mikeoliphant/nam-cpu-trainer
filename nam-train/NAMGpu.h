@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+// SPDX-License-Identifier: GPL-3.0-only
+
 #pragma once
 
 // The A2 model on the GPU: NAM.h's model code, on gpugrad's backend. Needs cpugrad built with CPUGRAD_GPU (link the

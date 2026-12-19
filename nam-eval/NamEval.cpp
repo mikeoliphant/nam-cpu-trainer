@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+// SPDX-License-Identifier: GPL-3.0-only
+
 #include <cmath>
 #include <cstdint>
 #include <filesystem>

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+// SPDX-License-Identifier: GPL-3.0-only
+
 #pragma once
 
 // A capture (input and target audio) prepared for training the way NAM's trainer prepares it

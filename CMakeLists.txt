@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+# SPDX-License-Identifier: GPL-3.0-only
+
 cmake_minimum_required(VERSION 3.24)
 
 set(CMAKE_CXX_STANDARD 20)

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+# SPDX-License-Identifier: GPL-3.0-only
+
 name: Build
 
 # Changes to nothing but documents don't need a build
@@ -17,6 +20,16 @@ env:
   VULKAN_SDK_VERSION: 1.4.370.0
   
 jobs:
+  # Every file must carry SPDX copyright and license information (REUSE): a header, or an entry in REUSE.toml
+  reuse:
+    name: REUSE compliance
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Lint
+      run: pipx run --spec "reuse[charset-normalizer]" reuse lint
+
   build-ubuntu:
     name: Build Ubuntu
     runs-on: ubuntu-latest

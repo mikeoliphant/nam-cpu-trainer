@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+# SPDX-License-Identifier: GPL-3.0-only
+
 # nam-train: the parts of nam-cpu-trainer that other NAM trainers can use. Header-only: the A2 model, reading captures,
 # reading and writing .nam files, stopping early and command-line help. Link the nam-train target.
 #

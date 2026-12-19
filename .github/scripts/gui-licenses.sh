@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Copies the licenses of what a self-contained GUI publish holds into <out>/licenses, a folder per component:
 # UILayout's (with the notices of the NuGet packages it brings in: MonoGame, SDL, OpenAL, NativeFileDialog, ...) and
 # the .NET runtime's. Both come from the NuGet cache, in the versions the publish restored.

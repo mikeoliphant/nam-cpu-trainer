@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+// SPDX-License-Identifier: GPL-3.0-only
+
 #pragma once
 
 // Stopping training early, after the current epoch and keeping the best epoch so far: on ctrl-c, or when a stop file
