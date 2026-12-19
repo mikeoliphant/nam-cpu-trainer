@@ -59,6 +59,15 @@ namespace NamTrainerGui
         volatile bool trainerExited;
         bool stopRequested;
 
+        bool closePopupOpen;
+        bool closeWhenFinished;
+
+        /// <summary>
+        /// Set when the window should close, for the app to do between frames (closing in the middle of one would take
+        /// the graphics away from under it).
+        /// </summary>
+        public bool CloseWanted { get; private set; }
+
         /// <param name="settingsPath">The settings file to use, or null for the usual one
         /// (%APPDATA%\nam-cpu-trainer\GuiOptions.json).</param>
         public MainInterface(string settingsPath)
@@ -573,6 +582,76 @@ namespace NamTrainerGui
         }
 
         /// <summary>
+        /// The user asked to close the window. Returns true if it can close now. While training, it asks instead: close
+        /// after this epoch (with the model written), close now (without it), or cancel; the first two set
+        /// <see cref="CloseWanted"/>.
+        /// </summary>
+        public bool CanClose()
+        {
+            if (trainerProcess == null)
+                return true;
+
+            if (!closePopupOpen)
+                ShowClosePopup();
+
+            return false;
+        }
+
+        void ShowClosePopup()
+        {
+            closePopupOpen = true;
+
+            InputDialog dialog = new InputDialog(new TextBlock("Training is still running."),
+                new DialogInput
+                {
+                    Text = "Close After This Epoch",
+                    Action = CloseAfterEpoch,
+                    CloseOnInput = true,
+                    IsPrimary = true
+                },
+                new DialogInput
+                {
+                    Text = "Close Now",
+                    Action = delegate
+                    {
+                        closePopupOpen = false;
+
+                        CloseWanted = true;
+                    },
+                    CloseOnInput = true
+                },
+                new DialogInput
+                {
+                    Text = "Cancel",
+                    Action = delegate { closePopupOpen = false; },
+                    CloseOnInput = true,
+                    IsCancel = true
+                });
+
+            Layout.Current.ShowPopup(dialog, closeOnOutsideClick: false, dimBehind: true);
+        }
+
+        // The trainer stops after this epoch and writes the model, then the window closes (TrainingFinished)
+        void CloseAfterEpoch()
+        {
+            closePopupOpen = false;
+
+            // It finished while the popup was open
+            if (trainerProcess == null)
+            {
+                CloseWanted = true;
+
+                return;
+            }
+
+            closeWhenFinished = true;
+
+            StopTraining();
+
+            SetStatus("Closing after this epoch...");
+        }
+
+        /// <summary>
         /// Ends a training run without waiting for it to write its model (when the app is closing).
         /// </summary>
         public void KillTraining()
@@ -705,6 +784,9 @@ namespace NamTrainerGui
             trainButton.Text = "Train";
 
             UpdateContentLayout();
+
+            if (closeWhenFinished)
+                CloseWanted = true;
         }
     }
 }

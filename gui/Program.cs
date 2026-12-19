@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using UILayout;
+using UILayout.Windowing;
 
 namespace NamTrainerGui
 {
@@ -52,6 +53,22 @@ namespace NamTrainerGui
             };
 
             layout.RootUIElement = mainInterface;
+
+            // While training, the close button asks first
+            window.CloseRequested += mainInterface.CanClose;
+
+            // A close the popup asked for, between frames
+            bool closed = false;
+
+            using WindowTimer closeTimer = WindowLoop.StartTimer(TimeSpan.FromMilliseconds(100), delegate
+            {
+                if (!mainInterface.CloseWanted || closed)
+                    return;
+
+                closed = true;
+
+                window.Close();
+            });
 
             window.Run();
 
