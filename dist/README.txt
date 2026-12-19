@@ -29,9 +29,10 @@ Some common options (run "nam-cpu-trainer --help" for all of them):
 GUI
 ---
 
-The Windows and Linux releases also have a GUI for the trainer, in the gui folder: run gui/NamTrainerGui (on Windows,
-gui\NamTrainerGui.exe). It runs nam-cpu-trainer for you and shows the training's progress. It finds nam-cpu-trainer
-in the folder above it, so keep the two together. It needs nothing else installed (it includes the .NET runtime).
+The Windows and Linux releases also have a GUI for the trainer: run NamTrainerGui (on Windows, NamTrainerGui.exe).
+It runs nam-cpu-trainer for you and shows the training's progress. It uses the nam-cpu-trainer next to it and the
+libraries in the gui folder, so keep the three together. It needs nothing else installed (it includes the .NET
+runtime).
 
 
 GPU builds

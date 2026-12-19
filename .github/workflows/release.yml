@@ -73,17 +73,19 @@ jobs:
         cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=${{ matrix.gpu && 'ON' || 'OFF' }}
         cmake --build . --config $BUILD_TYPE -j4
 
-    # The GUI (self-contained, so it doesn't need .NET installed), in gui/ next to the trainer, which it finds there
+    # The GUI (self-contained, so it doesn't need .NET installed) as a single file next to the trainer, which it finds
+    # there. Its native libraries and licenses go in gui/, where it loads them from.
     - name: Build GUI
       run: |
-        dotnet publish gui/NamTrainerGui.csproj -c Release -r linux-x64 --self-contained true -o stage/nam-cpu-trainer/gui
+        dotnet publish gui/NamTrainerGui.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o stage/nam-cpu-trainer/gui
+        mv stage/nam-cpu-trainer/gui/NamTrainerGui stage/nam-cpu-trainer/
         bash .github/scripts/gui-licenses.sh linux-x64 stage/nam-cpu-trainer/gui
 
     # Extracts to a nam-cpu-trainer folder
     - name: Add Archive
       run: |
         cp build/nam-cpu-trainer LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
-        chmod +x stage/nam-cpu-trainer/nam-cpu-trainer stage/nam-cpu-trainer/gui/NamTrainerGui
+        chmod +x stage/nam-cpu-trainer/nam-cpu-trainer stage/nam-cpu-trainer/NamTrainerGui
         tar -czf ${{ env.ARCHIVE_NAME }} --owner=0 --group=0 -C stage nam-cpu-trainer
       
     - name: Upload Plugin Asset
@@ -131,11 +133,13 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
-    # The GUI (self-contained, so it doesn't need .NET installed), in gui\ next to the trainer, which it finds there
+    # The GUI (self-contained, so it doesn't need .NET installed) as a single file next to the trainer, which it finds
+    # there. Its native libraries and licenses go in gui\, where it loads them from.
     - name: Build GUI
       shell: bash
       run: |
-        dotnet publish gui/NamTrainerGui.csproj -c Release -r win-x64 --self-contained true -o stage/gui
+        dotnet publish gui/NamTrainerGui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o stage/gui
+        mv stage/gui/NamTrainerGui.exe stage/
         bash .github/scripts/gui-licenses.sh win-x64 stage/gui
 
     - name: Add Archive
