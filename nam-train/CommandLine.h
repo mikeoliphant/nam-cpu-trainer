@@ -3,11 +3,12 @@
 
 #pragma once
 
-// Command-line help for argparse: wrapped to the terminal's width
+// Command-line help for argparse, wrapped to the terminal's width, and arguments it can't take as they are
 
 #include <algorithm>
 #include <cstdlib>
 #include <format>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -174,5 +175,35 @@ namespace namtrain
 		}
 
 		return help;
+	}
+
+	// The command line, with a space put before the value of any of these options that starts with "-" (like a
+	// --validation-section of "-9:"). argparse would take it for an option otherwise (it only allows a "-" value that is
+	// a plain number), so the options' values must be read with the spaces around them ignored. --option=value is split
+	// here, as argparse would split it.
+	inline std::vector<std::string> ArgumentsWithDashValues(int argc, char* argv[], std::initializer_list<std::string_view> options)
+	{
+		std::vector<std::string> arguments(argv, argv + argc);
+
+		for (size_t i = 1; i < arguments.size(); i++)
+		{
+			for (std::string_view option : options)
+			{
+				const std::string assigned = std::string(option) + "=";
+
+				if (arguments[i].starts_with(assigned))
+				{
+					std::string value = arguments[i].substr(assigned.size());
+
+					arguments[i] = option;
+					arguments.insert(arguments.begin() + i + 1, value);
+				}
+
+				if ((arguments[i] == option) && ((i + 1) < arguments.size()) && arguments[i + 1].starts_with('-'))
+					arguments[i + 1] = " " + arguments[i + 1];
+			}
+		}
+
+		return arguments;
 	}
 }

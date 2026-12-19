@@ -470,36 +470,6 @@ static std::optional<T> OptionalValue(const argparse::ArgumentParser& program, s
 	return configValue;
 }
 
-// The command line, with a space put before a --train-section or --validation-section value that starts with "-" (like
-// "-9:"). argparse would take it for an option otherwise (it only allows a "-" value that is a plain number), and
-// ParseCaptureSection() ignores the space.
-static std::vector<std::string> SectionArguments(int argc, char* argv[])
-{
-	std::vector<std::string> arguments(argv, argv + argc);
-
-	for (size_t i = 1; i < arguments.size(); i++)
-	{
-		for (std::string_view option : { "--train-section", "--validation-section" })
-		{
-			const std::string assigned = std::string(option) + "=";
-
-			// --option=value: split here, as argparse would
-			if (arguments[i].starts_with(assigned))
-			{
-				std::string value = arguments[i].substr(assigned.size());
-
-				arguments[i] = option;
-				arguments.insert(arguments.begin() + i + 1, value);
-			}
-
-			if ((arguments[i] == option) && ((i + 1) < arguments.size()) && arguments[i + 1].starts_with('-'))
-				arguments[i + 1] = " " + arguments[i + 1];
-		}
-	}
-
-	return arguments;
-}
-
 int main(int argc, char* argv[])
 {
 	argparse::ArgumentParser program("nam-cpu-trainer", NCT_VERSION_STRING);
@@ -631,7 +601,7 @@ int main(int argc, char* argv[])
 
 	try
 	{
-		program.parse_args(SectionArguments(argc, argv));
+		program.parse_args(ArgumentsWithDashValues(argc, argv, { "--train-section", "--validation-section" }));
 	}
 	catch (const std::exception& e)
 	{
@@ -720,7 +690,7 @@ int main(int argc, char* argv[])
 
 	DataSections sections;
 
-	// Trimmed: a value starting with "-" has a space before it (SectionArguments)
+	// Trimmed: a value starting with "-" has a space before it (ArgumentsWithDashValues)
 	sections.TrainText = TrimSpaces(OptionValue<std::string>(program, "--train-section", config.TrainSection));
 	sections.ValidationText = TrimSpaces(OptionValue<std::string>(program, "--validation-section", config.ValidationSection));
 

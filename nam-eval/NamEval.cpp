@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -19,24 +20,16 @@
 #include "json.hpp"
 #include "Audio.h"
 #include "Capture.h"
+#include "CommandLine.h"
 #include "FadeTest.h"
 #include "Loss.h"
 #include "LossSpec.h"
 #include "MrStft.h"
 
-// How far the capture's level is above the level the trainer normalizes its target to, in dB. Measured over the same
-// region as the trainer does, or over the whole capture if it's too short to have one.
-static double GetLevelAboveNormalizedDb(const std::vector<float>& capture)
+// How far the capture's level is above the level the trainer normalizes its target to, in dB, measured from start to
+// end (the training section, where the trainer measures it)
+static double GetLevelAboveNormalizedDb(const std::vector<float>& capture, size_t start, size_t end)
 {
-	size_t start = 0;
-	size_t end = capture.size();
-
-	if (end > (namtrain::NamTrainStartFrames + namtrain::NamValidationFrames))
-	{
-		start = namtrain::NamTrainStartFrames;
-		end -= namtrain::NamValidationFrames;
-	}
-
 	double sumSquares = 0;
 
 	for (size_t i = start; i < end; i++)
@@ -86,11 +79,19 @@ static std::optional<cpugrad::LossTerm> ReadTrainedMrStft(const std::filesystem:
 	return std::nullopt;
 }
 
-// Prints the delay, MSE, ESR and MR-STFT of a model's output against the capture over the given stretch. MR-STFT is given
-// as auraloss computes it, and also with the settings the model was trained with, if they're known. The trained floor is
-// for a target at the trainer's normalized level, which the capture is levelDb above.
-static void EvaluateModel(NeuralAudio::NeuralModel& model, const float* input, const float* target, size_t numFrames, const std::optional<cpugrad::LossTerm>& trainedMrStft, double levelDb)
+// Prints the delay, MSE, ESR and MR-STFT of a model's output against the capture over numFrames from offset. MR-STFT is
+// given as auraloss computes it, and also with the settings the model was trained with, if they're known. The trained
+// floor is for a target at the trainer's normalized level, which the capture is levelDb above.
+static void EvaluateModel(NeuralAudio::NeuralModel& model, const std::vector<float>& inData, const std::vector<float>& targetData, size_t offset, size_t numFrames, const std::optional<cpugrad::LossTerm>& trainedMrStft, double levelDb)
 {
+	const float* input = inData.data() + offset;
+	const float* target = targetData.data() + offset;
+
+	// Delays up to 128 samples either way, where the shifted target stays inside the capture (at its start or end, the
+	// target can't be shifted past it)
+	const int minDelayTried = (int)std::max<int64_t>(-128, (int64_t)(offset + numFrames) - (int64_t)targetData.size());
+	const int maxDelayTried = (int)std::min<int64_t>(127, (int64_t)offset);
+
 	std::vector<float> namOutput(numFrames);
 
 	model.Process(input, namOutput.data(), numFrames);
@@ -100,7 +101,7 @@ static void EvaluateModel(NeuralAudio::NeuralModel& model, const float* input, c
 	int minDelay = 0;
 	double minMSEErr = std::numeric_limits<double>::max();
 
-	for (int delay = -128; delay < 128; delay++)
+	for (int delay = minDelayTried; delay <= maxDelayTried; delay++)
 	{
 		double delayErr = mseLoss.GetMeanLoss(namOutput.data(), target - delay, numFrames);
 
@@ -224,12 +225,24 @@ int main(int argc, char* argv[])
 	program.add_argument("-o", "--output")
 		.nargs(1)
 		.metavar("<output.wav>")
-		.help("Output (captured) .wav file: evaluates the model over its last 9 s, and measures its zippering on slowly fading notes");
+		.help("Output (captured) .wav file: evaluates the model over its validation section (the last 9 s by default), and measures its zippering on slowly fading notes");
 
 	program.add_argument("-r", "--render")
 		.nargs(1)
 		.metavar("<render.wav>")
 		.help("Writes the model's output over the whole input (from a prewarmed start) as a 32-bit float .wav file");
+
+	program.add_argument("--train-section")
+		.default_value(std::string(namtrain::NamTrainSection))
+		.nargs(1)
+		.metavar("<start:end>")
+		.help("The capture's training section, as nam-cpu-trainer's --train-section. The output's level is measured over it, as the trainer measures it to normalize its target");
+
+	program.add_argument("--validation-section")
+		.default_value(std::string(namtrain::NamValidationSection))
+		.nargs(1)
+		.metavar("<start:end>")
+		.help("The section of the capture to evaluate the model over, as nam-cpu-trainer's --validation-section. Without either section option, an output of 22 s or less is evaluated over its last 9 s, with the level measured over all of it");
 
 	program.add_argument("-q", "--quality")
 		.default_value(1.0f)
@@ -240,7 +253,7 @@ int main(int argc, char* argv[])
 
 	try
 	{
-		program.parse_args(argc, argv);
+		program.parse_args(namtrain::ArgumentsWithDashValues(argc, argv, { "--train-section", "--validation-section" }));
 	}
 	catch (const std::exception& e)
 	{
@@ -270,6 +283,26 @@ int main(int argc, char* argv[])
 	std::filesystem::path inputPath = program.get("--input");
 	float quality = program.get<float>("--quality");
 
+	// A value starting with "-" has a space before it (ArgumentsWithDashValues), which ParseCaptureSection() ignores
+	namtrain::CaptureSection trainSection;
+	namtrain::CaptureSection validationSection;
+
+	for (auto [option, section] : { std::pair { "--train-section", &trainSection }, std::pair { "--validation-section", &validationSection } })
+	{
+		try
+		{
+			*section = namtrain::ParseCaptureSection(program.get(option));
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << "Invalid " << option << ": " << e.what() << std::endl;
+
+			return 1;
+		}
+	}
+
+	const bool sectionsGiven = program.is_used("--train-section") || program.is_used("--validation-section");
+
 	try
 	{
 		std::vector<float> inData = namtrain::LoadMonoAudio(inputPath);
@@ -296,24 +329,57 @@ int main(int argc, char* argv[])
 
 			std::vector<float> targetData = namtrain::LoadMonoAudio(capturePath);
 
-			size_t numFrames = targetData.size();
-			size_t verifyFrames = 48000 * 9;
+			const size_t numFrames = targetData.size();
 
-			if ((inData.size() < numFrames) || (numFrames < verifyFrames))
+			if (inData.size() < numFrames)
 			{
-				std::cerr << "The input must be at least as long as the output, which must be at least 9 s long" << std::endl;
+				std::cerr << "The input must be at least as long as the output" << std::endl;
 
 				return 1;
 			}
 
-			size_t verifyOffset = numFrames - verifyFrames;
+			namtrain::CaptureRegions regions;
+
+			if (!sectionsGiven && (numFrames <= (namtrain::NamTrainStartFrames + namtrain::NamValidationFrames)))
+			{
+				// Too short for NAM's standard layout (like AmpCreator's short rigs): the last 9 s, with the level measured
+				// over the whole capture
+				if (numFrames < namtrain::NamValidationFrames)
+				{
+					std::cerr << "The output must be at least 9 s long" << std::endl;
+
+					return 1;
+				}
+
+				regions = { 0, numFrames, numFrames - namtrain::NamValidationFrames, numFrames };
+			}
+			else
+			{
+				try
+				{
+					regions = namtrain::ResolveCaptureSections(trainSection, validationSection, numFrames);
+				}
+				catch (const std::runtime_error& e)
+				{
+					std::cerr << namtrain::PathToUtf8(capturePath) << " (" << namtrain::FormatSeconds((double)numFrames / namtrain::NamSampleRate) << " s): " << e.what() << std::endl;
+
+					return 1;
+				}
+			}
+
+			const size_t verifyOffset = regions.ValidationStart;
+			const size_t verifyFrames = regions.ValidationEnd - regions.ValidationStart;
+
+			auto seconds = [](size_t frames) { return namtrain::FormatSeconds((double)frames / namtrain::NamSampleRate); };
+
+			std::cout << "Validation section: " << seconds(regions.ValidationStart) << " s to " << seconds(regions.ValidationEnd) << " s (" << seconds(verifyFrames) << " s)" << std::endl;
 
 			auto model = LoadModel(namPath, quality);
 
 			if (model->HasQualityScaling())
 				std::cout << "Packed model, quality setting: " << model->GetQualityScaleFactor() << std::endl;
 
-			EvaluateModel(*model, inData.data() + verifyOffset, targetData.data() + verifyOffset, verifyFrames, ReadTrainedMrStft(namPath), GetLevelAboveNormalizedDb(targetData));
+			EvaluateModel(*model, inData, targetData, verifyOffset, verifyFrames, ReadTrainedMrStft(namPath), GetLevelAboveNormalizedDb(targetData, regions.TrainStart, regions.TrainEnd));
 
 			// A new model, so the capture's audio isn't still in its state
 			auto fadeModel = LoadModel(namPath, quality);

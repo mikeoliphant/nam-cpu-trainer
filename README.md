@@ -263,6 +263,8 @@ The validation section can come before or after the training section, but they c
 
 Only giving one of them keeps the other's default: `--validation-section :9` alone trains from 13 s to the end. The trainer prints where the sections are in the capture before training, and the model's metadata records them.
 
+`nam-eval` takes the same two options, so a model trained with other sections can be scored over the same validation section (it measures the capture's level over the training section, as the trainer does).
+
 ### Config files
 
 `--config <config.json>` reads option values from a JSON file. Options given on the command line override the file's values, and options in neither use their defaults:
