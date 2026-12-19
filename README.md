@@ -1,8 +1,8 @@
 # nam-cpu-trainer
 
-nam-cpu-trainer is a single-executable [neural-amp-modeler](https://github.com/sdatkinson/neural-amp-modeler) trainer with no external dependencies.
+nam-cpu-trainer is a single-executable [neural-amp-modeler](https://github.com/sdatkinson/neural-amp-modeler) trainer with minimal external dependencies.
 
-It trains on the CPU - no graphics card is needed - using a high-performance, highly portable training implementation based on [cpugrad](https://github.com/mikeoliphant/cpugrad). The "-gpu" builds can also train on a GPU, with Vulkan (see [GPU training](#gpu-training)).
+It trains on the CPU or GPU using a high-performance, highly portable training implementation based on [cpugrad](https://github.com/mikeoliphant/cpugrad).
 
 ## Getting it
 
