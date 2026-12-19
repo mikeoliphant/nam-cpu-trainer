@@ -18,7 +18,7 @@ namespace NamTrainerGui
         public string InputPath { get; set; } = "";
         public string OutputPath { get; set; } = "";
 
-        /// <summary>The --channels value: "3", "8", or "3,8" for a packed model.</summary>
+        /// <summary>The --channels value: a channel count ("1", "2", "3", "4", "8" or "16"), or "3,8" for a packed model.</summary>
         public string Channels { get; set; } = "3,8";
 
         /// <summary>The --epochs value: the most epochs to train each model for (the trainer's own default is 1000).</summary>

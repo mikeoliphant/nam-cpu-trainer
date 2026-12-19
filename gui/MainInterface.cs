@@ -149,11 +149,25 @@ namespace NamTrainerGui
                 DesiredWidth = 200
             };
 
-            List<(string, string)> channelChoices = new() { ("3 channels", "3"), ("8 channels", "8"), ("Packed (3 + 8)", "3,8") };
+            // Every channel count the trainer supports, and NAM's standard packed A2
+            List<(string, string)> channelChoices = new()
+            {
+                ("1 channel", "1"),
+                ("2 channels", "2"),
+                ("3 channels", "3"),
+                ("4 channels", "4"),
+                ("8 channels", "8"),
+                ("16 channels", "16"),
+                ("Packed (3 + 8)", "3,8")
+            };
 
             int selected = channelChoices.FindIndex(c => c.Item2 == options.Channels);
 
-            channelsDropDown.SetItems(channelChoices, select: Math.Max(selected, 0));
+            // An unknown saved value gets the trainer's default, the packed model
+            if (selected < 0)
+                selected = channelChoices.FindIndex(c => c.Item2 == "3,8");
+
+            channelsDropDown.SetItems(channelChoices, select: selected);
 
             channelsDropDown.SelectAction = delegate
             {
