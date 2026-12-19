@@ -1,0 +1,664 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using UILayout;
+
+namespace NamTrainerGui
+{
+    /// <summary>
+    /// Picks the files and channel count, runs nam-cpu-trainer with them, and shows what it prints.
+    /// </summary>
+    public class MainInterface : VerticalStack
+    {
+        static readonly string TrainerExeName = OperatingSystem.IsWindows() ? "nam-cpu-trainer.exe" : "nam-cpu-trainer";
+
+        string saveFile;
+
+        GuiOptions options;
+
+        FittedTextBlock trainerPathText;
+        FittedTextBlock inputPathText;
+        FittedTextBlock outputPathText;
+        DropDown<string> channelsDropDown;
+        TextBox epochsBox;
+        TextToggleButton gpuButton;
+        string shownTrainerVersion;
+        string shownTrainerCopyright;
+
+        /// <summary>
+        /// Called with the trainer's version and copyright line (either may be null) as its output gives them, for the
+        /// window title.
+        /// </summary>
+        public Action<string, string> TrainerInfoAction { get; set; }
+
+        SwipeList logList;
+        List<string> logLines = new();
+        bool logChanged;
+
+        SummaryPanel summaryPanel;
+        GraphPanel graphPanel;
+        TrainingSummary summary = new();
+        bool summaryChanged;
+        Stopwatch runTime = new();
+
+        TextButton trainButton;
+        TextBlock statusText;
+
+        // Written by the process's output threads, taken by the UI thread in HandleInput
+        ConcurrentQueue<string> pendingLines = new();
+
+        Process trainerProcess;
+        string stopFilePath;
+        string modelPath;
+        volatile bool trainerExited;
+        bool stopRequested;
+
+        /// <param name="settingsPath">The settings file to use, or null for the usual one
+        /// (%APPDATA%\nam-cpu-trainer\GuiOptions.json).</param>
+        public MainInterface(string settingsPath)
+        {
+            HorizontalAlignment = EHorizontalAlignment.Stretch;
+            VerticalAlignment = EVerticalAlignment.Stretch;
+            Padding = new LayoutPadding(5);
+            ChildSpacing = 5;
+            BackgroundColor = Layout.Current.Theme.Background;
+
+            LoadOptions(settingsPath);
+
+            Children.Add(SettingsSection());
+
+            Children.Add(summaryPanel = new SummaryPanel());
+
+            Children.Add(graphPanel = new GraphPanel());
+
+            Children.Add(LogSection());
+
+            Children.Add(ButtonRow());
+        }
+
+        void LoadOptions(string settingsPath)
+        {
+            saveFile = settingsPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "nam-cpu-trainer", "GuiOptions.json");
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(saveFile)));
+
+                if (File.Exists(saveFile))
+                    options = GuiOptions.Load(saveFile);
+            }
+            catch { }
+
+            options ??= new GuiOptions();
+
+            if (string.IsNullOrEmpty(options.TrainerPath) || !File.Exists(options.TrainerPath))
+                options.TrainerPath = FindTrainer() ?? "";
+        }
+
+        void SaveOptions()
+        {
+            try
+            {
+                options.Save(saveFile);
+            }
+            catch { }
+        }
+
+        // The trainer next to this app (as in a release), or in a build folder above it (when run from the source tree)
+        static string FindTrainer()
+        {
+            string dir = AppContext.BaseDirectory;
+
+            while (!string.IsNullOrEmpty(dir))
+            {
+                foreach (string candidate in new[] { TrainerExeName, Path.Combine("build", "Release", TrainerExeName), Path.Combine("build", TrainerExeName) })
+                {
+                    string path = Path.Combine(dir, candidate);
+
+                    if (File.Exists(path))
+                        return path;
+                }
+
+                dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            }
+
+            return null;
+        }
+
+        UIElement SettingsSection()
+        {
+            VerticalStack stack = new VerticalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 5
+            };
+
+            stack.Children.Add(FileRow("Input (DI) file:", options.InputPath, out inputPathText, SelectInput));
+            stack.Children.Add(FileRow("Output (captured) file:", options.OutputPath, out outputPathText, SelectOutput));
+
+            channelsDropDown = new DropDown<string>()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Left,
+                VerticalAlignment = EVerticalAlignment.Center,
+                DesiredWidth = 200
+            };
+
+            List<(string, string)> channelChoices = new() { ("3 channels", "3"), ("8 channels", "8"), ("Packed (3 + 8)", "3,8") };
+
+            int selected = channelChoices.FindIndex(c => c.Item2 == options.Channels);
+
+            channelsDropDown.SetItems(channelChoices, select: Math.Max(selected, 0));
+
+            channelsDropDown.SelectAction = delegate
+            {
+                options.Channels = channelsDropDown.Value;
+
+                SaveOptions();
+            };
+
+            epochsBox = new TextBox(6)
+            {
+                HorizontalAlignment = EHorizontalAlignment.Left,
+                DesiredWidth = 100,
+                Prompt = "Epochs",
+                EnterAction = delegate { ReadEpochs(showError: true); }
+            };
+
+            epochsBox.SetText(options.Epochs.ToString());
+
+            // Channels and epochs on one row
+            HorizontalStack modelStack = new HorizontalStack()
+            {
+                ChildSpacing = 10
+            };
+
+            modelStack.Children.Add(channelsDropDown);
+
+            modelStack.Children.Add(new TextBlock("Epochs:")
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                Margin = new LayoutPadding(20, 0, 0, 0)
+            });
+
+            modelStack.Children.Add(epochsBox);
+
+            modelStack.Children.Add(new TextBlock("GPU:")
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                Margin = new LayoutPadding(20, 0, 0, 0)
+            });
+
+            modelStack.Children.Add(gpuButton = new TextToggleButton("On", "Off")
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                PressAction = delegate
+                {
+                    options.Gpu = gpuButton.IsPressed;
+
+                    // "On" and "Off" differ in width: the button only lays itself out in the room it had
+                    UpdateContentLayout();
+
+                    SaveOptions();
+                }
+            });
+
+            gpuButton.SetPressed(options.Gpu);
+
+            stack.Children.Add(Row("Channels:", modelStack));
+
+            stack.Children.Add(FileRow("Trainer:", options.TrainerPath, out trainerPathText, SelectTrainer));
+
+            return new Section(stack)
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch
+            };
+        }
+
+        static HorizontalStack Row(string label, UIElement content)
+        {
+            HorizontalStack row = new HorizontalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 10
+            };
+
+            row.Children.Add(new TextBlock(label)
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                DesiredWidth = 220
+            });
+
+            row.Children.Add(content);
+
+            return row;
+        }
+
+        static HorizontalStack FileRow(string label, string path, out FittedTextBlock pathText, Action selectAction)
+        {
+            HorizontalStack pathStack = new HorizontalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 10
+            };
+
+            pathStack.Children.Add(new TextButton("Select")
+            {
+                ClickAction = selectAction
+            });
+
+            // Takes the rest of the row, and a path too long for it is cut with "..." (the whole path is its tooltip)
+            pathStack.Children.Add(pathText = new FittedTextBlock()
+            {
+                Text = string.IsNullOrEmpty(path) ? "(none)" : path,
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Center,
+                RequestTextWidth = false
+            });
+
+            return Row(label, pathStack);
+        }
+
+        UIElement LogSection()
+        {
+            HorizontalStack logStack = new HorizontalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
+                ChildSpacing = 4
+            };
+
+            logList = new SwipeList()
+            {
+                Font = Layout.Current.Theme.SmallFont,
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch
+            };
+            logStack.Children.Add(logList);
+
+            VerticalScrollBarWithArrows scrollBar = new VerticalScrollBarWithArrows()
+            {
+                VerticalAlignment = EVerticalAlignment.Stretch
+            };
+            logStack.Children.Add(scrollBar);
+
+            // Items are given with the first output (ShowLogEnd), once the list has its size for the scroll bar
+            logList.SetScrollBar(scrollBar.ScrollBar);
+
+            return new Section(logStack)
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch
+            };
+        }
+
+        UIElement ButtonRow()
+        {
+            HorizontalStack buttonStack = new HorizontalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 10
+            };
+
+            trainButton = new TextButton("Train")
+            {
+                ClickAction = TrainOrStop
+            };
+            buttonStack.Children.Add(trainButton);
+
+            statusText = new TextBlock("")
+            {
+                VerticalAlignment = EVerticalAlignment.Center
+            };
+            buttonStack.Children.Add(statusText);
+
+            return buttonStack;
+        }
+
+        static string FolderOf(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+
+            return Path.GetDirectoryName(path);
+        }
+
+        void SelectInput()
+        {
+            string path = Layout.Current.GetFile(FolderOf(options.InputPath), "Wave Files", "wav");
+
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            options.InputPath = path;
+            inputPathText.Text = path;
+
+            PathsChanged();
+        }
+
+        void SelectOutput()
+        {
+            // Default to the input's folder: captures are usually kept with it
+            string path = Layout.Current.GetFile(FolderOf(options.OutputPath) ?? FolderOf(options.InputPath), "Wave Files", "wav");
+
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            options.OutputPath = path;
+            outputPathText.Text = path;
+
+            PathsChanged();
+        }
+
+        void SelectTrainer()
+        {
+            string path = Layout.Current.GetFile(FolderOf(options.TrainerPath), "nam-cpu-trainer", OperatingSystem.IsWindows() ? "exe" : "*");
+
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            options.TrainerPath = path;
+            trainerPathText.Text = path;
+
+            PathsChanged();
+        }
+
+        void PathsChanged()
+        {
+            UpdateContentLayout();
+
+            SaveOptions();
+        }
+
+        void SetStatus(string text)
+        {
+            statusText.Text = text;
+
+            UpdateContentLayout();
+        }
+
+        // Takes the epochs typed in, if valid, and saves them. Returns whether they were valid.
+        bool ReadEpochs(bool showError)
+        {
+            if (!int.TryParse(epochsBox.GetText().Trim(), out int epochs) || (epochs < 1))
+            {
+                if (showError)
+                    Layout.Current.ShowContinuePopup("Epochs must be a whole number, 1 or more.");
+
+                return false;
+            }
+
+            options.Epochs = epochs;
+
+            SaveOptions();
+
+            return true;
+        }
+
+        void TrainOrStop()
+        {
+            if (trainerProcess != null)
+            {
+                StopTraining();
+
+                return;
+            }
+
+            StartTraining();
+        }
+
+        void StartTraining()
+        {
+            if (!File.Exists(options.TrainerPath))
+            {
+                Layout.Current.ShowContinuePopup("Please select the nam-cpu-trainer program.");
+
+                return;
+            }
+
+            if (!File.Exists(options.InputPath) || !File.Exists(options.OutputPath))
+            {
+                Layout.Current.ShowContinuePopup("Please select the input and output files.");
+
+                return;
+            }
+
+            if (!ReadEpochs(showError: true))
+                return;
+
+            // The trainer refuses to start if the stop file is already there
+            stopFilePath = Path.Combine(Path.GetTempPath(), "nam-trainer-gui-stop-" + Guid.NewGuid().ToString("N"));
+            modelPath = Path.ChangeExtension(options.OutputPath, ".nam");
+
+            ProcessStartInfo startInfo = new ProcessStartInfo(options.TrainerPath)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+                WorkingDirectory = FolderOf(options.OutputPath)
+            };
+
+            startInfo.ArgumentList.Add("--input");
+            startInfo.ArgumentList.Add(options.InputPath);
+            startInfo.ArgumentList.Add("--output");
+            startInfo.ArgumentList.Add(options.OutputPath);
+            startInfo.ArgumentList.Add("--channels");
+            startInfo.ArgumentList.Add(options.Channels);
+            startInfo.ArgumentList.Add("--epochs");
+            startInfo.ArgumentList.Add(options.Epochs.ToString());
+
+            if (options.Gpu)
+                startInfo.ArgumentList.Add("--gpu");
+            startInfo.ArgumentList.Add("--stop-file");
+            startInfo.ArgumentList.Add(stopFilePath);
+
+            logLines.Clear();
+            pendingLines.Clear();
+
+            summary.Clear();
+            summary.MaxEpochs = options.Epochs;
+            summaryChanged = true;
+
+            AddLogLine("> " + Path.GetFileName(options.TrainerPath) + " " + string.Join(" ", startInfo.ArgumentList));
+
+            Process process = new Process()
+            {
+                StartInfo = startInfo,
+                EnableRaisingEvents = true
+            };
+
+            process.OutputDataReceived += (sender, e) => { if (e.Data != null) pendingLines.Enqueue(e.Data); };
+            process.ErrorDataReceived += (sender, e) => { if (e.Data != null) pendingLines.Enqueue(e.Data); };
+            process.Exited += (sender, e) => trainerExited = true;
+
+            trainerExited = false;
+            stopRequested = false;
+
+            try
+            {
+                process.Start();
+            }
+            catch (Exception ex)
+            {
+                process.Dispose();
+
+                AddLogLine("Couldn't start the trainer: " + ex.Message);
+
+                SetStatus("Failed to start");
+
+                return;
+            }
+
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+
+            trainerProcess = process;
+
+            runTime.Restart();
+
+            trainButton.Text = "Stop";
+
+            SetStatus("Training...");
+        }
+
+        void StopTraining()
+        {
+            if (stopRequested)
+                return;
+
+            stopRequested = true;
+
+            // The trainer stops after the current epoch, keeping the best one so far, and writes the model
+            try
+            {
+                File.WriteAllText(stopFilePath, "");
+            }
+            catch (Exception ex)
+            {
+                AddLogLine("Couldn't create the stop file: " + ex.Message);
+            }
+
+            SetStatus("Stopping after this epoch...");
+        }
+
+        /// <summary>
+        /// Ends a training run without waiting for it to write its model (when the app is closing).
+        /// </summary>
+        public void KillTraining()
+        {
+            if (trainerProcess == null)
+                return;
+
+            try
+            {
+                if (!trainerProcess.HasExited)
+                    trainerProcess.Kill(entireProcessTree: true);
+            }
+            catch { }
+
+            DeleteStopFile();
+        }
+
+        void DeleteStopFile()
+        {
+            try
+            {
+                if (File.Exists(stopFilePath))
+                    File.Delete(stopFilePath);
+            }
+            catch { }
+        }
+
+        // Shown at the next frame (HandleInput)
+        void AddLogLine(string line)
+        {
+            logLines.Add(line);
+
+            logChanged = true;
+        }
+
+        // A line from the trainer: logged, and read for the summary
+        void AddTrainerLine(string line)
+        {
+            AddLogLine(line);
+
+            if (summary.ParseLine(line))
+                summaryChanged = true;
+        }
+
+        // Called every frame on the UI thread: takes the trainer's output and notices when it has finished
+        public override void HandleInput(InputManager inputManager)
+        {
+            base.HandleInput(inputManager);
+
+            while (pendingLines.TryDequeue(out string line))
+            {
+                AddTrainerLine(line);
+            }
+
+            if ((trainerProcess != null) && trainerExited)
+                TrainingFinished();
+
+            if (summaryChanged)
+            {
+                summaryChanged = false;
+
+                // Rows added for a new run make the panel taller: the log below it moves
+                if (summaryPanel.Refresh(summary))
+                    UpdateContentLayout();
+
+                graphPanel.Refresh(summary);
+
+                if ((summary.TrainerVersion != shownTrainerVersion) || (summary.TrainerCopyright != shownTrainerCopyright))
+                {
+                    shownTrainerVersion = summary.TrainerVersion;
+                    shownTrainerCopyright = summary.TrainerCopyright;
+
+                    TrainerInfoAction?.Invoke(shownTrainerVersion, shownTrainerCopyright);
+                }
+            }
+
+            // Once a run has started (it returns at once when the whole seconds haven't changed)
+            if (runTime.Elapsed > TimeSpan.Zero)
+                summaryPanel.SetElapsed(runTime.Elapsed);
+
+            if (logChanged)
+                ShowLogEnd();
+        }
+
+        void ShowLogEnd()
+        {
+            logChanged = false;
+
+            // Reassigning the list updates the scroll bar for the new count
+            logList.Items = logLines;
+
+            logList.SetTopItem(logLines.Count);
+        }
+
+        void TrainingFinished()
+        {
+            // Exited can come before the last of the output: wait for it
+            trainerProcess.WaitForExit();
+
+            while (pendingLines.TryDequeue(out string line))
+            {
+                AddTrainerLine(line);
+            }
+
+            runTime.Stop();
+
+            int exitCode = trainerProcess.ExitCode;
+
+            trainerProcess.Dispose();
+            trainerProcess = null;
+
+            DeleteStopFile();
+
+            summary.Finish(exitCode == 0, stopRequested);
+            summaryChanged = true;
+
+            if (exitCode == 0)
+            {
+                AddLogLine("Finished. Model: " + modelPath);
+
+                SetStatus(stopRequested ? "Stopped - model written" : "Finished");
+            }
+            else
+            {
+                AddLogLine("The trainer exited with code " + exitCode);
+
+                SetStatus("Failed (exit code " + exitCode + ")");
+            }
+
+            trainButton.Text = "Train";
+
+            UpdateContentLayout();
+        }
+    }
+}

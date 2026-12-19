@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<OutputType>WinExe</OutputType>
+		<TargetFramework>net10.0</TargetFramework>
+		<Version>0.1.0</Version>
+		<RollForward>Major</RollForward>
+		<Nullable>disable</Nullable>
+		<RootNamespace>NamTrainerGui</RootNamespace>
+	</PropertyGroup>
+	<ItemGroup>
+		<PackageReference Include="UILayout.MonoGame" Version="0.1.1" />
+	</ItemGroup>
+</Project>
