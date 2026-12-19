@@ -10,9 +10,9 @@ template <int Channels>
 using A2GpuModel = A2BackpropT<float, 1, Channels, A2KernelSizes, A2Dilations, gpugrad::GpuBackend>;
 
 // Trains a trainer's mini-batches on the GPU, for a trainer whose model is the same A2 model (with no impulse
-// response). Throws std::runtime_error if there's no usable GPU.
+// response). discreteOnly: use only a discrete GPU. Throws std::runtime_error if there's no usable GPU.
 template <int Channels, typename ModelTrainer>
-std::unique_ptr<MiniBatchTrainerT<float>> MakeA2GpuTrainer(ModelTrainer& trainer, ActivationType activationType)
+std::unique_ptr<MiniBatchTrainerT<float>> MakeA2GpuTrainer(ModelTrainer& trainer, ActivationType activationType, bool discreteOnly)
 {
 	using Model = A2GpuModel<Channels>;
 
@@ -25,5 +25,5 @@ std::unique_ptr<MiniBatchTrainerT<float>> MakeA2GpuTrainer(ModelTrainer& trainer
 	// the scratch buffers
 	const size_t floatsPerWindow = ((3 * Model::NumLayers) + 8) * Channels * (windowSamples + 16);
 
-	return std::make_unique<gpugrad::GpuMiniBatchTrainerT<Model>>(std::move(model), trainer.GetMiniBatchSize(), windowSamples, floatsPerWindow);
+	return std::make_unique<gpugrad::GpuMiniBatchTrainerT<Model>>(std::move(model), trainer.GetMiniBatchSize(), windowSamples, floatsPerWindow, discreteOnly);
 }

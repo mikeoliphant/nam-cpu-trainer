@@ -24,7 +24,7 @@ namespace NamTrainerGui
         FittedTextBlock outputPathText;
         DropDown<string> channelsDropDown;
         TextBox epochsBox;
-        TextToggleButton gpuButton;
+        DropDown<string> trainOnDropDown;
         string shownTrainerVersion;
         string shownTrainerCopyright;
 
@@ -185,27 +185,34 @@ namespace NamTrainerGui
 
             modelStack.Children.Add(epochsBox);
 
-            modelStack.Children.Add(new TextBlock("GPU:")
+            modelStack.Children.Add(new TextBlock("Train on:")
             {
                 VerticalAlignment = EVerticalAlignment.Center,
                 Margin = new LayoutPadding(20, 0, 0, 0)
             });
 
-            modelStack.Children.Add(gpuButton = new TextToggleButton("On", "Off")
+            trainOnDropDown = new DropDown<string>()
             {
+                HorizontalAlignment = EHorizontalAlignment.Left,
                 VerticalAlignment = EVerticalAlignment.Center,
-                PressAction = delegate
-                {
-                    options.Gpu = gpuButton.IsPressed;
+                DesiredWidth = 120
+            };
 
-                    // "On" and "Off" differ in width: the button only lays itself out in the room it had
-                    UpdateContentLayout();
+            // Auto: a discrete GPU in the trainer's "-gpu" builds if there is one, otherwise the CPU
+            List<(string, string)> trainOnChoices = new() { ("Auto", "auto"), ("GPU", "gpu"), ("CPU", "cpu") };
 
-                    SaveOptions();
-                }
-            });
+            int trainOnSelected = trainOnChoices.FindIndex(c => c.Item2 == options.TrainOn);
 
-            gpuButton.SetPressed(options.Gpu);
+            trainOnDropDown.SetItems(trainOnChoices, select: Math.Max(trainOnSelected, 0));
+
+            trainOnDropDown.SelectAction = delegate
+            {
+                options.TrainOn = trainOnDropDown.Value;
+
+                SaveOptions();
+            };
+
+            modelStack.Children.Add(trainOnDropDown);
 
             stack.Children.Add(Row("Channels:", modelStack));
 
@@ -452,8 +459,11 @@ namespace NamTrainerGui
             startInfo.ArgumentList.Add("--epochs");
             startInfo.ArgumentList.Add(options.Epochs.ToString());
 
-            if (options.Gpu)
+            if (options.TrainOn == "gpu")
                 startInfo.ArgumentList.Add("--gpu");
+            else if (options.TrainOn == "cpu")
+                startInfo.ArgumentList.Add("--cpu");
+
             startInfo.ArgumentList.Add("--stop-file");
             startInfo.ArgumentList.Add(stopFilePath);
 

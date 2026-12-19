@@ -21,8 +21,9 @@ namespace NamTrainerGui
         /// <summary>The --epochs value: the most epochs to train each model for (the trainer's own default is 1000).</summary>
         public int Epochs { get; set; } = 100;
 
-        /// <summary>Whether to train on the GPU (--gpu).</summary>
-        public bool Gpu { get; set; }
+        /// <summary>Where to train: "auto" (the trainer's default: a discrete GPU in the "-gpu" builds if there is one,
+        /// otherwise the CPU), "gpu" (--gpu) or "cpu" (--cpu).</summary>
+        public string TrainOn { get; set; } = "auto";
 
         public static GuiOptions Load(string path)
         {

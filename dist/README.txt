@@ -1,8 +1,8 @@
 nam-cpu-trainer
 ===============
 
-A single-executable trainer for Neural Amp Modeler (NAM) A2 models. It trains on the CPU, and the "-gpu" builds can
-also train on the GPU.
+A single-executable trainer for Neural Amp Modeler (NAM) A2 models. It trains on the CPU, and the "-gpu" builds also
+train on the GPU.
 
 Source, documentation and releases: https://github.com/mikeoliphant/nam-cpu-trainer
 
@@ -22,7 +22,8 @@ Some common options (run "nam-cpu-trainer --help" for all of them):
                             .nam file, like NAM's standard A2. A single number writes a plain model.
     -e, --epochs <count>    Maximum number of epochs to train for (default 1000)
     -t, --threads <count>   Number of CPU threads (defaults to the number of physical cores)
-    --gpu                   Train on the GPU (in the "-gpu" builds)
+    --gpu                   Train on the GPU (in the "-gpu" builds), or stop with an error if there's no usable one
+    --cpu                   Train on the CPU, even in the "-gpu" builds
 
 
 GUI
@@ -36,10 +37,12 @@ in the folder above it, so keep the two together. It needs nothing else installe
 GPU builds
 ----------
 
-The builds with "-gpu" in their archive name can train on the GPU with --gpu. That needs a GPU driver with Vulkan
-1.2 support (current AMD, NVIDIA and Intel drivers have it).
+The builds with "-gpu" in their archive name train on the GPU by default, when there's a discrete GPU (a graphics
+card) whose driver supports Vulkan 1.2 (current AMD, NVIDIA and Intel drivers do). Otherwise they say why and train on
+the CPU. Integrated GPUs are only used with --gpu, since they train no faster than the CPU. --cpu always trains on the
+CPU.
 
-  - Windows: the GPU build also runs without Vulkan, and trains on the CPU unless --gpu is given.
+  - Windows: the GPU build also runs without Vulkan, and then trains on the CPU.
   - Linux: the GPU build needs the Vulkan loader (libvulkan.so.1, from your distribution's libvulkan1 or vulkan-loader
     package) to start at all. Use the non-GPU build if you don't have it.
 

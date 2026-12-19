@@ -297,16 +297,25 @@ static void CheckInitModel(const nlohmann::json& file, size_t numChannels, Activ
 
 using A2Types = std::variant<std::nullptr_t, A2IRTrainer<1>, A2IRTrainer<2>, A2IRTrainer<3>, A2IRTrainer<4>, A2IRTrainer<8>, A2IRTrainer<16>>;
 
-// gpu: train the mini-batches on the GPU (the CPU threads still do validation). Throws std::runtime_error if that isn't possible.
+// Where the mini-batches train
+enum class TrainOn
+{
+	Cpu,
+	Auto,	// a discrete GPU if there is one, otherwise the CPU (the default in GPU builds)
+	Gpu		// the GPU, whatever kind it is, or an error
+};
+
+// gpu: train the mini-batches on the GPU (the CPU threads still do validation). discreteOnly: only on a discrete GPU.
+// Throws std::runtime_error if that isn't possible.
 template <int Channels>
-static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu)
+static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu, bool discreteOnly)
 {
 	A2IRTrainer<Channels> trainer(numThreads, rand, [&] { return std::make_unique<A2IRBackpropT<A2Model<Channels>>>(activationType, ir.Taps, ir.LearningRateScale); });
 
 	if (gpu)
 	{
 #ifdef NCT_GPU
-		trainer.SetMiniBatchTrainer(MakeA2GpuTrainer<Channels>(trainer, activationType));
+		trainer.SetMiniBatchTrainer(MakeA2GpuTrainer<Channels>(trainer, activationType, discreteOnly));
 #else
 		throw std::runtime_error("this build of nam-cpu-trainer has no GPU support (build it with the Vulkan SDK installed)");
 #endif
@@ -315,22 +324,22 @@ static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t n
 	return trainer;
 }
 
-A2Types GetTrainer(size_t numChannels, ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu)
+A2Types GetTrainer(size_t numChannels, ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu, bool discreteOnly)
 {
 	switch (numChannels)
 	{
 		case 1:
-			return MakeTrainer<1>(activationType, numThreads, rand, ir, gpu);
+			return MakeTrainer<1>(activationType, numThreads, rand, ir, gpu, discreteOnly);
 		case 2:
-			return MakeTrainer<2>(activationType, numThreads, rand, ir, gpu);
+			return MakeTrainer<2>(activationType, numThreads, rand, ir, gpu, discreteOnly);
 		case 3:
-			return MakeTrainer<3>(activationType, numThreads, rand, ir, gpu);
+			return MakeTrainer<3>(activationType, numThreads, rand, ir, gpu, discreteOnly);
 		case 4:
-			return MakeTrainer<4>(activationType, numThreads, rand, ir, gpu);
+			return MakeTrainer<4>(activationType, numThreads, rand, ir, gpu, discreteOnly);
 		case 8:
-			return MakeTrainer<8>(activationType, numThreads, rand, ir, gpu);
+			return MakeTrainer<8>(activationType, numThreads, rand, ir, gpu, discreteOnly);
 		case 16:
-			return MakeTrainer<16>(activationType, numThreads, rand, ir, gpu);
+			return MakeTrainer<16>(activationType, numThreads, rand, ir, gpu, discreteOnly);
 	}
 
 	return nullptr;
@@ -487,7 +496,11 @@ int main(int argc, char* argv[])
 
 	program.add_argument("--gpu")
 		.flag()
-		.help(WrapHelp("Train on the GPU (Vulkan). Validation still runs on the CPU threads. Not with --ir yet"));
+		.help(WrapHelp("Train on the GPU (Vulkan), in the \"-gpu\" builds, or stop with an error if that isn't possible. Validation still runs on the CPU threads. Not with --ir yet. Without --gpu or --cpu, the \"-gpu\" builds train on a discrete GPU if there is one, and otherwise on the CPU"));
+
+	program.add_argument("--cpu")
+		.flag()
+		.help(WrapHelp("Train on the CPU, even in the \"-gpu\" builds"));
 
 	program.add_argument("--stop-file")
 		.nargs(1)
@@ -563,7 +576,23 @@ int main(int argc, char* argv[])
 
 	size_t numThreads = program.is_used("--threads") ? (size_t)program.get<int>("--threads") : 0;
 
-	const bool gpu = program.get<bool>("--gpu");
+	if (program.get<bool>("--gpu") && program.get<bool>("--cpu"))
+	{
+		std::cerr << std::endl << "Invalid options: --gpu and --cpu can't be used together" << std::endl;
+
+		return 1;
+	}
+
+#ifdef NCT_GPU
+	TrainOn trainOn = TrainOn::Auto;
+#else
+	TrainOn trainOn = TrainOn::Cpu;
+#endif
+
+	if (program.get<bool>("--gpu"))
+		trainOn = TrainOn::Gpu;
+	else if (program.get<bool>("--cpu"))
+		trainOn = TrainOn::Cpu;
 
 	size_t maxEpochs = ((size_t)program.get<int>("--epochs"));
 
@@ -623,11 +652,16 @@ int main(int argc, char* argv[])
 		}
 	}
 
-	if (gpu && (ir.Taps > 0))
+	if (ir.Taps > 0)
 	{
-		std::cerr << std::endl << "Invalid --ir: the GPU (--gpu) can't train an impulse response yet" << std::endl;
+		if (trainOn == TrainOn::Gpu)
+		{
+			std::cerr << std::endl << "Invalid --ir: the GPU (--gpu) can't train an impulse response yet" << std::endl;
 
-		return 1;
+			return 1;
+		}
+
+		trainOn = TrainOn::Cpu;
 	}
 
 	// Always use an explicit seed, so it can be recorded in the model and the run reproduced
@@ -759,13 +793,25 @@ int main(int argc, char* argv[])
 
 		try
 		{
-			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, gpu);
+			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, trainOn != TrainOn::Cpu, trainOn == TrainOn::Auto);
 		}
 		catch (const std::runtime_error& e)
 		{
-			std::cerr << std::endl << "Can't train on the GPU: " << e.what() << std::endl;
+			if (trainOn != TrainOn::Auto)
+			{
+				std::cerr << std::endl << "Can't train on the GPU: " << e.what() << std::endl;
 
-			return 1;
+				return 1;
+			}
+
+			std::cout << std::endl << "Not training on the GPU (" << e.what() << "), so training on the CPU" << std::endl;
+
+			// The CPU from now on, for any remaining sizes too, from the same start as the failed attempt
+			trainOn = TrainOn::Cpu;
+
+			rand.seed(seed);
+
+			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, false, false);
 		}
 
 		// Seeded from the (already copied) trainer seed, so --rand makes the noise repeatable too
