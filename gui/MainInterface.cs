@@ -97,8 +97,7 @@ namespace NamTrainerGui
 
             options ??= new GuiOptions();
 
-            if (string.IsNullOrEmpty(options.TrainerPath) || !File.Exists(options.TrainerPath))
-                options.TrainerPath = FindTrainer() ?? "";
+            options.TrainerPath = FindNewestTrainer(options.TrainerPath) ?? "";
         }
 
         void SaveOptions()
@@ -110,9 +109,15 @@ namespace NamTrainerGui
             catch { }
         }
 
-        // The trainer next to this app (as in a release), or in a build folder above it (when run from the source tree)
-        static string FindTrainer()
+        // The most recently built trainer: the saved one, one next to this app (as in a release), or one in a build folder
+        // above it (when run from the source tree). Null if there is none.
+        static string FindNewestTrainer(string savedPath)
         {
+            List<string> found = new List<string>();
+
+            if (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath))
+                found.Add(savedPath);
+
             string dir = AppContext.BaseDirectory;
 
             while (!string.IsNullOrEmpty(dir))
@@ -122,13 +127,27 @@ namespace NamTrainerGui
                     string path = Path.Combine(dir, candidate);
 
                     if (File.Exists(path))
-                        return path;
+                        found.Add(path);
                 }
 
                 dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             }
 
-            return null;
+            string newest = null;
+            DateTime newestTime = DateTime.MinValue;
+
+            foreach (string path in found)
+            {
+                DateTime time = File.GetLastWriteTimeUtc(path);
+
+                if (time > newestTime)
+                {
+                    newest = path;
+                    newestTime = time;
+                }
+            }
+
+            return newest;
         }
 
         UIElement SettingsSection()
