@@ -30,17 +30,21 @@ Performance depends highly on the following factors:
 
 ```
 Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output.wav>
-                       [--channels <channels>] [--threads <numThreads>] [--epochs <maxEpochs>]
-                       [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
-                       [--lr <learningRate>] [--lr-decay <decay>] [--init <model.nam>]
-                       [--activation <name>] [--ir <taps>] [--ir-lr-scale <scale>]
-                       [--gpu] [--cpu] [--stop-file <path>] [--metadata <key=value>]...
+                       [--config <config.json>] [--channels <channels>] [--threads <numThreads>]
+                       [--epochs <maxEpochs>] [--rand <randomSeed>] [--input-noise <dBFS>]
+                       [--loss <lossSpec>] [--lr <learningRate>] [--lr-decay <decay>]
+                       [--init <model.nam>] [--activation <name>] [--ir <taps>]
+                       [--ir-lr-scale <scale>] [--gpu] [--cpu] [--stop-file <path>]
+                       [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                  shows help message and exits
   -v, --version               prints version information and exits
   -i, --input <input.wav>     Input .wav file used for the capture [required]
   -o, --output <output.wav>   Output (captured) .wav file [required]
+  --config <config.json>      Read option values from this JSON file. Options given on the
+                              command line override it. It's laid out like the "nam_cpu_trainer"
+                              section of a trained model's metadata (see the README)
   -c, --channels <channels>   Number of channels. A comma-separated list (like the default)
                               trains a model of each size and packs them into one .nam file,
                               like NAM's standard A2 (3 and 8 channels). A single value writes a
@@ -225,6 +229,46 @@ Values are stored as strings. NAM's standard metadata keys are `name`, `modeled_
 The random seed is printed at the start of training. Re-running with `-r <seed>` and the same other settings (including the number of threads) reproduces the same model.
 
 The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), the impulse response's length and learning rate scale (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training/validation regions.
+
+### Config files
+
+`--config <config.json>` reads option values from a JSON file. Options given on the command line override the file's values, and options in neither use their defaults:
+
+```
+nam-cpu-trainer -i input.wav -o output.wav --config settings.json -e 200
+```
+
+The file is laid out like the `nam_cpu_trainer` metadata section, so a section copied from a .nam file works as a config file. Its results (`version`, `validation_esr`, `target_normalization`, `data`, and the completed and best epochs) are ignored, as are `segment` and `mini_batch`, which aren't options. Any other key is an error, so a misspelled setting doesn't go unnoticed. Every setting is optional:
+
+```json
+{
+  "channels": [3, 8],
+  "activation": "leakyrelu",
+  "loss": "mse:1,mrstft:0.0005",
+  "seed": 12345,
+  "init": "base.nam",
+  "threads": 8,
+  "epochs": { "requested": 1000 },
+  "ir": { "taps": 256, "lr_scale": 0.25 },
+  "input_noise_dbfs": -75,
+  "optimizer": { "lr": 0.004, "lr_decay": 0.993 }
+}
+```
+
+| Setting | Option |
+|---|---|
+| `channels` | `--channels`: a channel count or a list of them |
+| `activation` | `--activation` |
+| `loss` | `--loss` |
+| `seed` | `--rand` |
+| `init` | `--init`: a relative path is relative to the config file's folder |
+| `threads` | `--threads` |
+| `epochs` | `--epochs`: `{ "requested": n }`, or just the number |
+| `ir` | `--ir` (`taps`) and `--ir-lr-scale` (`lr_scale`). `--ir` on the command line replaces the file's `lr_scale` too, since that is for the file's own length |
+| `input_noise_dbfs` | `--input-noise` |
+| `optimizer` | `--lr` (`lr`) and `--lr-decay` (`lr_decay`) |
+
+`channels` and `activation` aren't in the metadata section: a model's channel count and activation are in its model configuration. A packed model's section has `channels`, but only the settings the sizes share (no epochs, optimizer or input noise), so for a packed model use one size's section, or add the settings to it.
 
 ## Building
 

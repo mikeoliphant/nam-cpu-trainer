@@ -27,6 +27,7 @@
 #include "NamFile.h"
 #include "TrainingStop.h"
 #include "CommandLine.h"
+#include "TrainerConfig.h"
 
 using namespace NeuralAudio;
 using namespace cpugrad;
@@ -405,6 +406,28 @@ static ActivationType ParseActivation(const std::string& text)
 	throw std::invalid_argument("\"" + text + "\" isn't supported (supported: leakyrelu and fasttanh)");
 }
 
+// An option's value: from the command line if it's given there, otherwise from the --config file if that sets it,
+// otherwise the option's default. Only for options that have a default.
+template <typename T>
+static T OptionValue(const argparse::ArgumentParser& program, std::string_view option, const std::optional<T>& configValue)
+{
+	if (!program.is_used(option) && configValue)
+		return *configValue;
+
+	return program.get<T>(option);
+}
+
+// An option's value: from the command line if it's given there, otherwise from the --config file (nothing if it doesn't
+// set it). For options with no default.
+template <typename T>
+static std::optional<T> OptionalValue(const argparse::ArgumentParser& program, std::string_view option, const std::optional<T>& configValue)
+{
+	if (program.is_used(option))
+		return program.get<T>(option);
+
+	return configValue;
+}
+
 int main(int argc, char* argv[])
 {
 	argparse::ArgumentParser program("nam-cpu-trainer", NCT_VERSION_STRING);
@@ -422,6 +445,11 @@ int main(int argc, char* argv[])
 		.required()
 		.metavar("<output.wav>")
 		.help(WrapHelp("Output (captured) .wav file", "[required]"));
+
+	program.add_argument("--config")
+		.nargs(1)
+		.metavar("<config.json>")
+		.help(WrapHelp("Read option values from this JSON file. Options given on the command line override it. It's laid out like the \"nam_cpu_trainer\" section of a trained model's metadata (see the README)"));
 
 	program.add_argument("-c", "--channels")
 		.default_value(std::string("3,8"))
@@ -551,15 +579,44 @@ int main(int argc, char* argv[])
 
 	//std::cout << sizeof(A2BackpropT<float, 1, 8, A2KernelSizes, A2Dilations>) << std::endl;
 
+	std::filesystem::path configPath;
+	TrainerConfig config;
+
+	if (program.is_used("--config"))
+	{
+		configPath = program.get("--config");
+
+		try
+		{
+			config = LoadTrainerConfig(configPath);
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << std::endl << "Invalid --config: " << PathToUtf8(configPath) << ": " << e.what() << std::endl;
+
+			return 1;
+		}
+	}
+
+	// An option's name for messages, with the config file's setting if that's where its value came from (an option's
+	// default is always valid, so a value that isn't from the command line is from the config file)
+	auto optionName = [&](std::string_view option, std::string_view configKey)
+	{
+		if (program.is_used(option))
+			return std::string(option);
+
+		return std::format("{} (\"{}\" in {})", option, configKey, PathToUtf8(configPath));
+	};
+
 	std::vector<size_t> channelSizes;
 
 	try
 	{
-		channelSizes = ParseChannels(program.get("--channels"));
+		channelSizes = ParseChannels(OptionValue<std::string>(program, "--channels", config.Channels));
 	}
 	catch (const std::invalid_argument& e)
 	{
-		std::cerr << std::endl << "Invalid --channels: " << e.what() << std::endl;
+		std::cerr << std::endl << "Invalid " << optionName("--channels", "channels") << ": " << e.what() << std::endl;
 
 		return 1;
 	}
@@ -568,16 +625,16 @@ int main(int argc, char* argv[])
 
 	try
 	{
-		activationType = ParseActivation(program.get("--activation"));
+		activationType = ParseActivation(OptionValue<std::string>(program, "--activation", config.Activation));
 	}
 	catch (const std::invalid_argument& e)
 	{
-		std::cerr << std::endl << "Invalid --activation: " << e.what() << std::endl;
+		std::cerr << std::endl << "Invalid " << optionName("--activation", "activation") << ": " << e.what() << std::endl;
 
 		return 1;
 	}
 
-	size_t numThreads = program.is_used("--threads") ? (size_t)program.get<int>("--threads") : 0;
+	size_t numThreads = (size_t)OptionalValue<int>(program, "--threads", config.Threads).value_or(0);
 
 	if (program.get<bool>("--gpu") && program.get<bool>("--cpu"))
 	{
@@ -597,35 +654,35 @@ int main(int argc, char* argv[])
 	else if (program.get<bool>("--cpu"))
 		trainOn = TrainOn::Cpu;
 
-	size_t maxEpochs = ((size_t)program.get<int>("--epochs"));
+	size_t maxEpochs = (size_t)OptionValue<int>(program, "--epochs", config.Epochs);
 
-	const float learningRate = program.get<float>("--lr");
+	const float learningRate = OptionValue<float>(program, "--lr", config.LearningRate);
 
 	if (!(learningRate > 0) || !std::isfinite(learningRate))
 	{
-		std::cerr << std::endl << "Invalid --lr: " << learningRate << " should be a positive number" << std::endl;
+		std::cerr << std::endl << "Invalid " << optionName("--lr", "optimizer.lr") << ": " << learningRate << " should be a positive number" << std::endl;
 
 		return 1;
 	}
 
-	const float learningRateDecay = program.get<float>("--lr-decay");
+	const float learningRateDecay = OptionValue<float>(program, "--lr-decay", config.LearningRateDecay);
 
 	if (!(learningRateDecay > 0) || !(learningRateDecay <= 1))
 	{
-		std::cerr << std::endl << "Invalid --lr-decay: " << learningRateDecay << " should be greater than 0 and at most 1" << std::endl;
+		std::cerr << std::endl << "Invalid " << optionName("--lr-decay", "optimizer.lr_decay") << ": " << learningRateDecay << " should be greater than 0 and at most 1" << std::endl;
 
 		return 1;
 	}
 
 	IROptions ir;
 
-	if (program.is_used("--ir"))
+	if (const std::optional<int> irTaps = OptionalValue<int>(program, "--ir", config.IRTaps))
 	{
-		const int taps = program.get<int>("--ir");
+		const int taps = *irTaps;
 
 		if ((taps < 2) || (taps > 8192))
 		{
-			std::cerr << std::endl << "Invalid --ir: " << taps << " should be from 2 to 8192" << std::endl;
+			std::cerr << std::endl << "Invalid " << optionName("--ir", "ir.taps") << ": " << taps << " should be from 2 to 8192" << std::endl;
 
 			return 1;
 		}
@@ -636,20 +693,23 @@ int main(int argc, char* argv[])
 		ir.LearningRateScale = std::min(1.0f, std::sqrt(16.0f / (float)taps));
 	}
 
-	if (program.is_used("--ir-lr-scale"))
+	// --ir on the command line replaces the config file's whole impulse response: its lr_scale would be for its own taps
+	const std::optional<float> irLearningRateScale = OptionalValue<float>(program, "--ir-lr-scale", program.is_used("--ir") ? std::nullopt : config.IRLearningRateScale);
+
+	if (irLearningRateScale)
 	{
-		ir.LearningRateScale = program.get<float>("--ir-lr-scale");
+		ir.LearningRateScale = *irLearningRateScale;
 
 		if (ir.Taps == 0)
 		{
-			std::cerr << std::endl << "Invalid --ir-lr-scale: there is no impulse response (--ir)" << std::endl;
+			std::cerr << std::endl << "Invalid " << optionName("--ir-lr-scale", "ir.lr_scale") << ": there is no impulse response (--ir)" << std::endl;
 
 			return 1;
 		}
 
 		if (!(ir.LearningRateScale >= 0) || !std::isfinite(ir.LearningRateScale))
 		{
-			std::cerr << std::endl << "Invalid --ir-lr-scale: " << ir.LearningRateScale << " should be 0 or more" << std::endl;
+			std::cerr << std::endl << "Invalid " << optionName("--ir-lr-scale", "ir.lr_scale") << ": " << ir.LearningRateScale << " should be 0 or more" << std::endl;
 
 			return 1;
 		}
@@ -668,17 +728,24 @@ int main(int argc, char* argv[])
 	}
 
 	// Always use an explicit seed, so it can be recorded in the model and the run reproduced
-	unsigned int seed = program.is_used("--rand") ? (unsigned int)program.get<int>("--rand") : std::random_device{}();
+	unsigned int seed;
+
+	if (program.is_used("--rand"))
+		seed = (unsigned int)program.get<int>("--rand");
+	else if (config.Seed)
+		seed = *config.Seed;
+	else
+		seed = std::random_device{}();
 
 	LossSpec lossSpec;
 
 	try
 	{
-		lossSpec = ParseLossSpec(program.get("--loss"));
+		lossSpec = ParseLossSpec(OptionValue<std::string>(program, "--loss", config.Loss));
 	}
 	catch (const std::invalid_argument& e)
 	{
-		std::cerr << std::endl << "Invalid --loss: " << e.what() << std::endl;
+		std::cerr << std::endl << "Invalid " << optionName("--loss", "loss") << ": " << e.what() << std::endl;
 
 		return 1;
 	}
@@ -699,16 +766,16 @@ int main(int argc, char* argv[])
 
 	std::optional<InitSource> initSource;
 
-	if (program.is_used("--init"))
-	{
-		std::filesystem::path initPath = program.get("--init");
+	std::optional<std::filesystem::path> initPath = program.is_used("--init") ? std::filesystem::path(program.get("--init")) : config.Init;
 
+	if (initPath)
+	{
 		initSource.emplace();
-		initSource->Name = PathToUtf8(initPath.filename());
+		initSource->Name = PathToUtf8(initPath->filename());
 
 		try
 		{
-			std::ifstream initStream(initPath, std::ifstream::binary);
+			std::ifstream initStream(*initPath, std::ifstream::binary);
 
 			if (!initStream)
 				throw std::runtime_error("couldn't open the file");
@@ -722,7 +789,7 @@ int main(int argc, char* argv[])
 		}
 		catch (const std::exception& e)
 		{
-			std::cerr << std::endl << "Invalid --init: " << PathToUtf8(initPath) << ": " << e.what() << std::endl;
+			std::cerr << std::endl << "Invalid " << optionName("--init", "init") << ": " << PathToUtf8(*initPath) << ": " << e.what() << std::endl;
 
 			return 1;
 		}
@@ -749,6 +816,9 @@ int main(int argc, char* argv[])
 	for (size_t c : channelSizes)
 		channelList += (channelList.empty() ? "" : ", ") + std::to_string(c);
 
+	if (!configPath.empty())
+		std::cout << "Config: " << PathToUtf8(configPath) << std::endl;
+
 	std::cout << "Training NAM A2 with " << channelList << " channels" << (packed ? " (packed into one model)" : "") << std::endl;
 
 	if (ir.Taps > 0)
@@ -766,12 +836,7 @@ int main(int argc, char* argv[])
 	for (const auto& [key, value] : userMetadata)
 		std::cout << "Metadata: " << key << " = " << value << std::endl;
 
-	std::optional<float> inputNoiseDb;
-
-	if (program.is_used("--input-noise"))
-	{
-		inputNoiseDb = program.get<float>("--input-noise");
-	}
+	std::optional<float> inputNoiseDb = OptionalValue<float>(program, "--input-noise", config.InputNoiseDb);
 
 	// Ctrl-C (or the stop file) stops training after the current epoch, skipping any remaining model sizes. What has been
 	// trained is written.
