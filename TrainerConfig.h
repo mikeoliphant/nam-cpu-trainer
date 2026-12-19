@@ -5,7 +5,7 @@
 
 // The --config file: option values to use when they aren't given on the command line. It's laid out like the
 // "nam_cpu_trainer" section nam-cpu-trainer writes to a .nam file's metadata, so a section copied from a .nam file is a
-// valid config. The section's results (validation ESR, completed epochs, ...) are ignored.
+// valid config. The section's results (validation ESR, completed epochs, where the data sections were, ...) are ignored.
 
 #include <algorithm>
 #include <cstdint>
@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "json.hpp"
 #include "Util.h"
@@ -36,6 +37,8 @@ struct TrainerConfig
 	std::optional<float> InputNoiseDb;
 	std::optional<float> LearningRate;
 	std::optional<float> LearningRateDecay;
+	std::optional<std::string> TrainSection;	// as a --train-section "start:end"
+	std::optional<std::string> ValidationSection;
 };
 
 namespace TrainerConfigDetail
@@ -138,8 +141,8 @@ inline TrainerConfig LoadTrainerConfig(const std::filesystem::path& path)
 	if (!json.is_object())
 		throw std::invalid_argument("it should be a JSON object");
 
-	// "version", "validation_esr", "target_normalization" and "data" are results, which a section copied from a .nam
-	// file has, so they're allowed (and ignored)
+	// "version", "validation_esr" and "target_normalization" are results, which a section copied from a .nam file has, so
+	// they're allowed (and ignored)
 	CheckKeys(json, "", { "version", "channels", "activation", "loss", "seed", "init", "threads", "epochs", "validation_esr", "ir", "input_noise_dbfs", "target_normalization", "optimizer", "data" });
 
 	TrainerConfig config;
@@ -217,6 +220,31 @@ inline TrainerConfig LoadTrainerConfig(const std::filesystem::path& path)
 
 		if (optimizer.contains("lr_decay"))
 			config.LearningRateDecay = Number(optimizer.at("lr_decay"), "optimizer.lr_decay");
+	}
+
+	// The data sections: { "train": { "section": "13:" }, "validation": { "section": "-9:" } }, as written to a .nam file
+	// (where each also has its start_seconds and end_seconds in that capture, results). Older versions wrote
+	// train_start_seconds and validation_seconds, results too.
+	if (json.contains("data"))
+	{
+		const nlohmann::json& data = Object(json.at("data"), "data");
+
+		CheckKeys(data, "data.", { "train", "validation", "train_start_seconds", "validation_seconds" });
+
+		for (const auto& [key, setting] : { std::pair { "train", &config.TrainSection }, std::pair { "validation", &config.ValidationSection } })
+		{
+			if (!data.contains(key))
+				continue;
+
+			const std::string prefix = std::string("data.") + key;
+
+			const nlohmann::json& section = Object(data.at(key), prefix);
+
+			CheckKeys(section, prefix + ".", { "section", "start_seconds", "end_seconds" });
+
+			if (section.contains("section"))
+				*setting = String(section.at("section"), prefix + ".section");
+		}
 	}
 
 	return config;

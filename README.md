@@ -31,76 +31,91 @@ Performance depends highly on the following factors:
 ```
 Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output.wav>
                        [--config <config.json>] [--channels <channels>] [--threads <numThreads>]
-                       [--epochs <maxEpochs>] [--rand <randomSeed>] [--input-noise <dBFS>]
-                       [--loss <lossSpec>] [--lr <learningRate>] [--lr-decay <decay>]
-                       [--init <model.nam>] [--activation <name>] [--ir <taps>]
-                       [--ir-lr-scale <scale>] [--gpu] [--cpu] [--stop-file <path>]
+                       [--epochs <maxEpochs>] [--train-section <start:end>]
+                       [--validation-section <start:end>] [--rand <randomSeed>]
+                       [--input-noise <dBFS>] [--loss <lossSpec>] [--lr <learningRate>]
+                       [--lr-decay <decay>] [--init <model.nam>] [--activation <name>]
+                       [--ir <taps>] [--ir-lr-scale <scale>] [--gpu] [--cpu] [--stop-file <path>]
                        [--metadata <key=value>]...
 
 Optional arguments:
-  -h, --help                  shows help message and exits
-  -v, --version               prints version information and exits
-  -i, --input <input.wav>     Input .wav file used for the capture [required]
-  -o, --output <output.wav>   Output (captured) .wav file [required]
-  --config <config.json>      Read option values from this JSON file. Options given on the
-                              command line override it. It's laid out like the "nam_cpu_trainer"
-                              section of a trained model's metadata (see the README)
-  -c, --channels <channels>   Number of channels. A comma-separated list (like the default)
-                              trains a model of each size and packs them into one .nam file,
-                              like NAM's standard A2 (3 and 8 channels). A single value writes a
-                              plain model. Supported sizes: 1, 2, 3, 4, 8 and 16
-                                [default: "3,8"]
-  -t, --threads <numThreads>  Number of threads (defaults to the number of physical cores)
-  -e, --epochs <maxEpochs>    Maximum number of epochs to train for [default: 1000]
-  -r, --rand <randomSeed>     Random seed, for repeatability (by default a random seed is used,
-                              and recorded in the model)
-  --input-noise <dBFS>        Add Gaussian noise at this RMS level (e.g. -75) to the training
-                              input (off by default)
-  -l, --loss <lossSpec>       Training loss, as comma-separated name[:weight][:key=value...]
-                              terms. Losses:
-                                  mse - mean squared error
-                                  esr - error-to-signal ratio
-                                  mrstft - multi-resolution STFT (sc = spectral convergence
-                                    weight, logmag = log-magnitude weight, floor = level in
-                                    dBFS below which log-magnitude errors fade out, -300 for
-                                    none)
-                                    defaults: sc=0 logmag=1 floor=-300
-                                [default: "mse:1,mrstft:0.0005"]
-  --lr <learningRate>         Starting learning rate (see --lr-decay). A lower rate (e.g. 0.001)
-                              can suit --init, which otherwise starts training with large steps
-                              that can move it away from a good starting model [default: 0.004]
-  --lr-decay <decay>          Factor the learning rate is multiplied by after each epoch,
-                              greater than 0 and at most 1 (1 keeps it constant)
-                                [default: 0.993]
-  --init <model.nam>          Start training from this model's weights instead of random ones.
-                              It must be an A2 model with the same channel count and activation
-                              (from a packed model, the submodel with that channel count is
-                              used)
-  --activation <name>         Activation function: leakyrelu (the standard A2's) or fasttanh.
-                              fasttanh is smooth, which avoids the texture leakyrelu can add to
-                              slowly fading notes, but isn't a standard A2, so some players may
-                              not support it or may run it more slowly
-                                [default: "leakyrelu"]
-  --ir <taps>                 Train an impulse response of this many samples (2 to 8192) after
-                              the A2 model, along with it. The .nam file is then a "Sequential"
-                              model, which needs a player that supports those (off by default)
-  --ir-lr-scale <scale>       Learning rate for the --ir impulse response, as a fraction of --lr
-                              (by default sqrt(16 / taps), so 0.25 for 256 taps)
-  --gpu                       Train on the GPU (Vulkan), in the "-gpu" builds, or stop with an
-                              error if that isn't possible. Validation still runs on the CPU
-                              threads. Not with --ir yet. Without --gpu or --cpu, the "-gpu"
-                              builds train on a discrete GPU if there is one, and otherwise on
-                              the CPU
-  --cpu                       Train on the CPU, even in the "-gpu" builds
-  --stop-file <path>          Stop training after the epoch in which this file appears, as with
-                              ctrl-c (keeping the best epoch so far, and writing the model). The
-                              file is removed when it's used, and must not exist at the start.
-                              For stopping runs that have no console to press ctrl-c in
-  -m, --metadata <key=value>  Add a key=value string to the model's metadata. Can be given more
-                              than once, e.g.:
-                                  -m name="Boss SD-1" -m modeled_by=Mike
-                              NAM's standard keys include name, modeled_by, gear_make,
-                              gear_model, gear_type and tone_type [may be repeated]
+  -h, --help                        shows help message and exits
+  -v, --version                     prints version information and exits
+  -i, --input <input.wav>           Input .wav file used for the capture [required]
+  -o, --output <output.wav>         Output (captured) .wav file [required]
+  --config <config.json>            Read option values from this JSON file. Options given on the
+                                    command line override it. It's laid out like the
+                                    "nam_cpu_trainer" section of a trained model's metadata (see
+                                    the README)
+  -c, --channels <channels>         Number of channels. A comma-separated list (like the default)
+                                    trains a model of each size and packs them into one .nam file,
+                                    like NAM's standard A2 (3 and 8 channels). A single value
+                                    writes a plain model. Supported sizes: 1, 2, 3, 4, 8 and 16
+                                      [default: "3,8"]
+  -t, --threads <numThreads>        Number of threads (defaults to the number of physical cores)
+  -e, --epochs <maxEpochs>          Maximum number of epochs to train for [default: 1000]
+  --train-section <start:end>       The part of the capture to train on, in seconds from the start
+                                    (a negative number counts back from the end). Either side can
+                                    be left out: no start is the start of the capture, or the end
+                                    of the validation section if that comes first; no end is the
+                                    end of the capture, or the start of the validation section if
+                                    that comes after. "13:" (the default) trains from 13 s to the
+                                    validation section, ":30" on the first 30 s [default: "13:"]
+  --validation-section <start:end>  The part of the capture to validate on, like --train-section.
+                                    It can come before or after the training section. "-9:" (the
+                                    default) is the last 9 s, ":9" the first 9 s [default: "-9:"]
+  -r, --rand <randomSeed>           Random seed, for repeatability (by default a random seed is
+                                    used, and recorded in the model)
+  --input-noise <dBFS>              Add Gaussian noise at this RMS level (e.g. -75) to the
+                                    training input (off by default)
+  -l, --loss <lossSpec>             Training loss, as comma-separated name[:weight][:key=value...]
+                                    terms. Losses:
+                                        mse - mean squared error
+                                        esr - error-to-signal ratio
+                                        mrstft - multi-resolution STFT (sc = spectral convergence
+                                          weight, logmag = log-magnitude weight, floor = level in
+                                          dBFS below which log-magnitude errors fade out, -300 for
+                                          none)
+                                          defaults: sc=0 logmag=1 floor=-300
+                                      [default: "mse:1,mrstft:0.0005"]
+  --lr <learningRate>               Starting learning rate (see --lr-decay). A lower rate (e.g.
+                                    0.001) can suit --init, which otherwise starts training with
+                                    large steps that can move it away from a good starting model
+                                      [default: 0.004]
+  --lr-decay <decay>                Factor the learning rate is multiplied by after each epoch,
+                                    greater than 0 and at most 1 (1 keeps it constant)
+                                      [default: 0.993]
+  --init <model.nam>                Start training from this model's weights instead of random
+                                    ones. It must be an A2 model with the same channel count and
+                                    activation (from a packed model, the submodel with that
+                                    channel count is used)
+  --activation <name>               Activation function: leakyrelu (the standard A2's) or
+                                    fasttanh. fasttanh is smooth, which avoids the texture
+                                    leakyrelu can add to slowly fading notes, but isn't a standard
+                                    A2, so some players may not support it or may run it more
+                                    slowly [default: "leakyrelu"]
+  --ir <taps>                       Train an impulse response of this many samples (2 to 8192)
+                                    after the A2 model, along with it. The .nam file is then a
+                                    "Sequential" model, which needs a player that supports those
+                                    (off by default)
+  --ir-lr-scale <scale>             Learning rate for the --ir impulse response, as a fraction of
+                                    --lr (by default sqrt(16 / taps), so 0.25 for 256 taps)
+  --gpu                             Train on the GPU (Vulkan), in the "-gpu" builds, or stop with
+                                    an error if that isn't possible. Validation still runs on the
+                                    CPU threads. Not with --ir yet. Without --gpu or --cpu, the
+                                    "-gpu" builds train on a discrete GPU if there is one, and
+                                    otherwise on the CPU
+  --cpu                             Train on the CPU, even in the "-gpu" builds
+  --stop-file <path>                Stop training after the epoch in which this file appears, as
+                                    with ctrl-c (keeping the best epoch so far, and writing the
+                                    model). The file is removed when it's used, and must not exist
+                                    at the start. For stopping runs that have no console to press
+                                    ctrl-c in
+  -m, --metadata <key=value>        Add a key=value string to the model's metadata. Can be given
+                                    more than once, e.g.:
+                                        -m name="Boss SD-1" -m modeled_by=Mike
+                                    NAM's standard keys include name, modeled_by, gear_make,
+                                    gear_model, gear_type and tone_type [may be repeated]
 ```
 
 For example, to train for 100 epochs:
@@ -228,7 +243,25 @@ Values are stored as strings. NAM's standard metadata keys are `name`, `modeled_
 
 The random seed is printed at the start of training. Re-running with `-r <seed>` and the same other settings (including the number of threads) reproduces the same model.
 
-The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), the impulse response's length and learning rate scale (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training/validation regions.
+The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), the impulse response's length and learning rate scale (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training and validation sections (as given, and where they were in the capture).
+
+### Training and validation sections
+
+`--train-section` and `--validation-section` set which parts of the capture are trained and validated on, as `start:end` in seconds (`9.5` works too). A negative number counts back from the end of the capture. Either side can be left out:
+
+- No start: the start of the capture, or the end of the other section if that comes before this one.
+- No end: the end of the capture, or the start of the other section if that comes after this one.
+
+The validation section can come before or after the training section, but they can't overlap. Some examples:
+
+| Sections | Training | Validation |
+|---|---|---|
+| `--train-section 13: --validation-section -9:` (the defaults) | from 13 s to the last 9 s | the last 9 s |
+| `--validation-section :9 --train-section 9:` | everything after the first 9 s | the first 9 s |
+| `--train-section :60 --validation-section 60:70` | the first 60 s | 60 s to 70 s |
+| `--train-section -60: --validation-section :10` | the last 60 s | the first 10 s |
+
+Only giving one of them keeps the other's default: `--validation-section :9` alone trains from 13 s to the end. The trainer prints where the sections are in the capture before training, and the model's metadata records them.
 
 ### Config files
 
@@ -238,7 +271,7 @@ The output .nam file records the training settings and results in a `nam_cpu_tra
 nam-cpu-trainer -i input.wav -o output.wav --config settings.json -e 200
 ```
 
-The file is laid out like the `nam_cpu_trainer` metadata section, so a section copied from a .nam file works as a config file. Its results (`version`, `validation_esr`, `target_normalization`, `data`, and the completed and best epochs) are ignored, as are `segment` and `mini_batch`, which aren't options. Any other key is an error, so a misspelled setting doesn't go unnoticed. Every setting is optional:
+The file is laid out like the `nam_cpu_trainer` metadata section, so a section copied from a .nam file works as a config file. Its results (`version`, `validation_esr`, `target_normalization`, the sections' `start_seconds` and `end_seconds`, and the completed and best epochs) are ignored, as are `segment` and `mini_batch`, which aren't options. Any other key is an error, so a misspelled setting doesn't go unnoticed. Every setting is optional:
 
 ```json
 {
@@ -251,7 +284,8 @@ The file is laid out like the `nam_cpu_trainer` metadata section, so a section c
   "epochs": { "requested": 1000 },
   "ir": { "taps": 256, "lr_scale": 0.25 },
   "input_noise_dbfs": -75,
-  "optimizer": { "lr": 0.004, "lr_decay": 0.993 }
+  "optimizer": { "lr": 0.004, "lr_decay": 0.993 },
+  "data": { "train": { "section": "13:" }, "validation": { "section": "-9:" } }
 }
 ```
 
@@ -267,6 +301,7 @@ The file is laid out like the `nam_cpu_trainer` metadata section, so a section c
 | `ir` | `--ir` (`taps`) and `--ir-lr-scale` (`lr_scale`). `--ir` on the command line replaces the file's `lr_scale` too, since that is for the file's own length |
 | `input_noise_dbfs` | `--input-noise` |
 | `optimizer` | `--lr` (`lr`) and `--lr-decay` (`lr_decay`) |
+| `data` | `--train-section` (`train.section`) and `--validation-section` (`validation.section`) |
 
 `channels` and `activation` aren't in the metadata section: a model's channel count and activation are in its model configuration. A packed model's section has `channels`, but only the settings the sizes share (no epochs, optimizer or input noise), so for a packed model use one size's section, or add the settings to it.
 
@@ -284,9 +319,9 @@ nam-cpu-trainer builds with CMake, from a recursive clone (`git clone --recursiv
 
 The trainer is currently capable of training NAM A2 models of 1, 2, 3 ("lite"), 4, 8 ("full"), or 16 channels, either as a single model or packed together into one model file. By default it trains a packed 3 and 8 channel model, like the standard NAM trainer.
 
-It currently is designed for "input.wav" to be the default v3 NAM/Tone3000 sweep wav file. Other files will work, but training/validation sections will not get configured correctly.
+By default the training and validation sections are those of the standard v3 NAM/Tone3000 input file: the first 13 seconds are skipped, training runs from there to the validation section, and the last 9 seconds are used for validation. For other input files, set the sections with `--train-section` and `--validation-section` (see [Training and validation sections](#training-and-validation-sections)).
 
-The input and output files must be mono and 48 kHz, and the output longer than 22 seconds (the first 13 seconds are skipped, and the last 9 seconds are used for validation). The input can be longer than the output, but not shorter. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
+The input and output files must be mono and 48 kHz, and the output long enough for both sections (with the defaults, longer than 22 seconds). The input can be longer than the output, but not shorter. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
 
 Model "loudness" values are calculated and included in the output model.
 

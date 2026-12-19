@@ -53,8 +53,9 @@ namespace namtrain
 		return std::clamp(width, (size_t)80, (size_t)120);
 	}
 
-	// argparse starts the help text at about column 32. Keep 2 columns spare at the right edge.
-	constexpr size_t HelpColumn = 32;
+	// argparse starts the help text 2 columns after the longest option (--validation-section <start:end>), at column 36.
+	// Keep 2 columns spare at the right edge.
+	constexpr size_t HelpColumn = 36;
 	inline const size_t HelpWidth = TerminalWidth() - HelpColumn - 2;
 
 	// Word-wraps an argument's help text for --help. argparse lines up each line of the help under the help column, so
