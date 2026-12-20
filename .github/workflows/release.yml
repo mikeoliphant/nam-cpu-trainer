@@ -13,7 +13,7 @@ env:
 jobs:
   create_release:
     name: Create release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       upload_url: ${{steps.create_release.outputs.upload_url}}
     steps:
@@ -36,7 +36,7 @@ jobs:
   build-linux-x64:
     name: Build Linux x64${{ matrix.gpu && ' GPU' || '' }}
     needs: create_release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         gpu: [false, true]

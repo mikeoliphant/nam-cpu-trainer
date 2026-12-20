@@ -23,7 +23,7 @@ jobs:
   # Every file must carry SPDX copyright and license information (REUSE): a header, or an entry in REUSE.toml
   reuse:
     name: REUSE compliance
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v4
 
@@ -32,7 +32,7 @@ jobs:
 
   build-ubuntu:
     name: Build Ubuntu
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v3.3.0
       with:
