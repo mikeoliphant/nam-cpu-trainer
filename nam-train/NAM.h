@@ -84,10 +84,9 @@ public:
 
 		auto& preActivation = storePreActivation ? convOut : activationOut;
 
+		// The conv plus the condition's 1x1 mix-in (one kernel on the GPU)
 		size_t conditionOffset = condition.GetNumCols() - numSamplesOut;
-		conditionMixIn.Forward(condition.Slice(conditionOffset, numSamplesOut), preActivation);
-
-		conv.Forward(input, preActivation);
+		Backend::Conv1DForwardMixIn(conv, input, conditionMixIn, condition.Slice(conditionOffset, numSamplesOut), preActivation);
 
 		// The activation's last columns also go to the head
 		Backend::ActivationForwardAddTail(activation, preActivation, activationOut, headOutput);
