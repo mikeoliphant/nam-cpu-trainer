@@ -5,8 +5,8 @@
 
 // A capture (input and target audio) prepared for training the way NAM's trainer prepares it
 
-#include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -77,11 +77,15 @@ namespace namtrain
 			if (offset.empty())
 				return std::nullopt;
 
-			double seconds = 0;
+			// std::strtod, not std::from_chars: macOS only has the floating-point from_chars from macOS 26. It needs a
+			// terminated string, and reads "." as the decimal point since the program keeps the "C" locale.
+			const std::string offsetString(offset);
 
-			const auto [end, error] = std::from_chars(offset.data(), offset.data() + offset.size(), seconds);
+			char* end = nullptr;
 
-			if ((error != std::errc()) || (end != (offset.data() + offset.size())) || !std::isfinite(seconds))
+			const double seconds = std::strtod(offsetString.c_str(), &end);
+
+			if ((end != (offsetString.c_str() + offsetString.size())) || !std::isfinite(seconds))
 				throw std::invalid_argument(std::format("\"{}\" in \"{}\" isn't a number of seconds", offset, text));
 
 			return seconds;
