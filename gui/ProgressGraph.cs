@@ -25,7 +25,6 @@ namespace NamTrainerGui
         public UIColor LineColor { get; set; }
         public UIColor FillColor { get; set; }
         public UIColor BestColor { get; set; }
-        public UIColor GridColor { get; set; }
 
         /// <summary>The loss line's width, and the best-so-far line's, in layout units.</summary>
         public float LineWidth { get; set; } = 1.75f;
@@ -42,7 +41,6 @@ namespace NamTrainerGui
             FillColor = new UIColor(theme.Accent.R, theme.Accent.G, theme.Accent.B, (byte)40);
             // A soft yellow: stands apart from the blue loss line without the theme's orange Warning look
             BestColor = new UIColor(224, 196, 80);
-            GridColor = theme.Border;
         }
 
         /// <summary>
@@ -128,14 +126,10 @@ namespace NamTrainerGui
             // Room for the whole line when it's at the top or the bottom
             renderer.Margin = lineWidth / 2;
 
-            if (count > 0)
-                renderer.FillUnder(values, TopValue, FillColor);
-
-            // A line at half the top value, over the fill
-            renderer.DrawRow(renderer.Height / 2, GridColor);
-
             if (count == 0)
                 return;
+
+            renderer.FillUnder(values, TopValue, FillColor);
 
             // The best value so far, over the loss itself
             List<double> best = new(count);

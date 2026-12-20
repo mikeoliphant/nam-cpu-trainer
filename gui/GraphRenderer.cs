@@ -42,18 +42,6 @@ namespace NamTrainerGui
         }
 
         /// <summary>
-        /// A one pixel line across the whole width.
-        /// </summary>
-        public void DrawRow(int row, UIColor color)
-        {
-            if ((row < 0) || (row >= Height))
-                return;
-
-            for (int x = 0; x < Width; x++)
-                Blend((row * Width) + x, color, 1);
-        }
-
-        /// <summary>
         /// Fills the area under the curve, with the pixel the curve crosses in each column partly covered.
         /// </summary>
         public void FillUnder(IReadOnlyList<double> values, double topValue, UIColor color)

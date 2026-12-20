@@ -9,7 +9,7 @@ namespace NamTrainerGui
 {
     /// <summary>
     /// The validation loss per epoch of the model being trained (or the last one trained), as a graph, with what it
-    /// shows and the value at its top.
+    /// shows and its vertical range (zero to the value at its top).
     /// </summary>
     public class GraphPanel : Section
     {
@@ -42,9 +42,14 @@ namespace NamTrainerGui
                 TextColor = theme.MutedText
             });
 
+            // As wide as the longest range it shows, so the text stays put as the numbers change (G3 gives at most
+            // 8 characters, as in 0.000888 or 8.88E-05)
+            theme.SmallFont.MeasureString("Graph range: 0 to 0.000888", out float topWidth, out _);
+
             header.Children.Add(topText = new TextBlock("-")
             {
                 HorizontalAlignment = EHorizontalAlignment.Right,
+                DesiredWidth = topWidth,
                 TextFont = theme.SmallFont,
                 TextColor = theme.MutedText
             });
@@ -73,17 +78,20 @@ namespace NamTrainerGui
                 title = model.Channels + " channels: " + summary.ValidationLossName + " per epoch (yellow: best so far)";
 
                 if (graph.TopValue > 0)
-                    top = "Top: " + graph.TopValue.ToString("G3", CultureInfo.InvariantCulture);
+                    top = "Graph range: 0 to " + graph.TopValue.ToString("G3", CultureInfo.InvariantCulture);
             }
 
             if ((title == titleText.Text) && (top == topText.Text))
                 return;
 
+            bool titleChanged = (title != titleText.Text);
+
             titleText.Text = title;
             topText.Text = top;
 
-            // The texts' widths changed: the right one moves
-            UpdateContentLayout();
+            // The range is in a fixed-width box, so only a new title needs laying out again
+            if (titleChanged)
+                UpdateContentLayout();
         }
     }
 }

@@ -614,6 +614,12 @@ namespace NamTrainerGui
                 return;
             }
 
+            // So the trainer goes when the GUI does, even when it's stopped in the debugger or killed
+            string jobError = ChildProcessJob.Add(process);
+
+            if (jobError != null)
+                AddLogLine("Couldn't tie the trainer to the GUI (it may keep running if the GUI is killed): " + jobError);
+
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
