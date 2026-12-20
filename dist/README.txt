@@ -1,8 +1,8 @@
 nam-cpu-trainer
 ===============
 
-A single-executable trainer for Neural Amp Modeler (NAM) A2 models. It trains on the CPU, and the Windows and Linux
-builds also train on the GPU.
+A single-executable trainer for Neural Amp Modeler (NAM) A2 models. It trains on the GPU when there is one (on a Mac,
+through the included MoltenVK), and otherwise on the CPU.
 
 Source, documentation and releases: https://github.com/mikeoliphant/nam-cpu-trainer
 
@@ -24,6 +24,7 @@ Some common options (run "nam-cpu-trainer --help" for all of them):
     -t, --threads <count>   Number of CPU threads (defaults to the number of physical cores)
     --gpu                   Train on the GPU (in GPU builds), or stop with an error if there's no usable one
     --cpu                   Train on the CPU, even in GPU builds
+    --gpu-check             Check the GPU against the CPU on made-up audio (no other options needed), and exit
 
 
 Evaluating a model
@@ -61,19 +62,27 @@ runtime).
 GPU training
 ------------
 
-The Windows and Linux builds train on the GPU by default, when there's a discrete GPU (a graphics card) whose driver
-supports Vulkan 1.2 (current AMD, NVIDIA and Intel drivers do). Otherwise they say why and train on the CPU. Integrated
-GPUs are only used with --gpu, since they train no faster than the CPU. --cpu always trains on the CPU.
+The builds train on the GPU by default, when there's a discrete GPU (a graphics card) whose driver supports Vulkan 1.2
+(current AMD, NVIDIA and Intel drivers do), or an Apple Silicon GPU. Otherwise they say why and train on the CPU. Other
+integrated GPUs are only used with --gpu, since they train no faster than the CPU. --cpu always trains on the CPU.
 
 They also run without Vulkan installed (no GPU driver, or on Linux no Vulkan loader, libvulkan.so.1), and then train on
-the CPU. The Mac build trains on the CPU only.
+the CPU. On a Mac, GPU training runs on MoltenVK (Vulkan on Metal), which is included (libMoltenVK.dylib): keep it next
+to nam-cpu-trainer.
+
+Before training, the GPU's gradients for one mini-batch are checked against the CPU's, and a line says how far they
+differ. If they don't match, or the GPU fails, training says why and uses the CPU instead (with --gpu, it stops with an
+error). "nam-cpu-trainer --gpu-check" runs the check on its own: if GPU training doesn't work, please include its output
+in a bug report. GPU training on Macs is new, so its output is welcome there either way.
 
 
 Requirements
 ------------
 
   - Windows and Linux x64: a CPU with AVX2 (x86-64-v3).
-  - Mac: Apple Silicon (arm64) only. macOS may need you to allow the program to run, since it isn't notarized.
+  - Mac: Apple Silicon (arm64) only. macOS may need you to allow the program to run, since it isn't notarized: in a
+    terminal, "xattr -dr com.apple.quarantine nam-cpu-trainer" on the extracted folder covers the trainer and the
+    MoltenVK library (libMoltenVK.dylib) that GPU training uses.
 
 
 License

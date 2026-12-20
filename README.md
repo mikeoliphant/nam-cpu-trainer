@@ -7,9 +7,9 @@ It trains on the CPU or GPU using a high-performance, highly portable training i
 ## Getting it
 
 Pre-built binaries for Windows x64, Linux x64 and Mac Arm64 can be downloaded from the [Releases](https://github.com/mikeoliphant/nam-cpu-trainer/releases) section. Note that the x64 binaries require a *reasonably* modern
-CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (not intel) Macs and will likely require some fiddling to let Apple's security let you run it.
+CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (not intel) Macs and will likely require some fiddling to let Apple's security let you run it: removing the download's quarantine flag from the whole folder (`xattr -dr com.apple.quarantine nam-cpu-trainer`) also covers the MoltenVK library that GPU training uses.
 
-The Windows and Linux downloads train on the GPU when there is one (see [GPU training](#gpu-training)), and run fine on machines without Vulkan, training on the CPU. The Mac download trains on the CPU.
+All three downloads train on the GPU when there is one (see [GPU training](#gpu-training)), and run fine on machines without Vulkan, training on the CPU. The Mac download includes MoltenVK (Vulkan on Apple's Metal), so it needs nothing installed.
 
 Every download also includes `nam-eval`, which scores a trained model against its capture (see [Evaluating models](#evaluating-models)).
 
@@ -37,8 +37,8 @@ Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output
                        [--validation-section <start:end>] [--rand <randomSeed>]
                        [--input-noise <dBFS>] [--loss <lossSpec>] [--lr <learningRate>]
                        [--lr-decay <decay>] [--init <model.nam>] [--activation <name>]
-                       [--ir <taps>] [--ir-lr-scale <scale>] [--gpu] [--cpu] [--stop-file <path>]
-                       [--metadata <key=value>]...
+                       [--ir <taps>] [--ir-lr-scale <scale>] [--gpu] [--cpu] [--gpu-check]
+                       [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                        shows help message and exits
@@ -105,9 +105,12 @@ Optional arguments:
   --gpu                             Train on the GPU (Vulkan), in GPU builds, or stop with an
                                     error if that isn't possible. Validation still runs on the CPU
                                     threads. Not with --ir yet. Without --gpu or --cpu, GPU builds
-                                    train on a discrete GPU if there is one, and otherwise on the
-                                    CPU
+                                    train on a discrete GPU or an Apple GPU if there is one, and
+                                    otherwise on the CPU
   --cpu                             Train on the CPU, even in GPU builds
+  --gpu-check                       Check the GPU against the CPU on made-up audio (no other
+                                    options needed), print the results and timings, and exit. The
+                                    exit code is 0 if the GPU matches the CPU
   --stop-file <path>                Stop training after the epoch in which this file appears, as
                                     with ctrl-c (keeping the best epoch so far, and writing the
                                     model). The file is removed when it's used, and must not exist
@@ -142,7 +145,7 @@ When there's no console to press Ctrl-C in (for example, a run started in the ba
 
 ### GPU training
 
-The Windows and Linux builds train on the GPU by default, when there's a discrete GPU (a graphics card) whose driver supports Vulkan 1.2, which current AMD, NVIDIA and Intel drivers do. Otherwise they say why, and train on the CPU. Integrated GPUs aren't used by default: they share the CPU's memory bandwidth, so they train no faster than the CPU. Runs with `--ir` train on the CPU, since the GPU doesn't support it yet. Where the training runs (the GPU's name, or the number of CPU threads) is printed at the start of training.
+The builds train on the GPU by default, when there's a discrete GPU (a graphics card) whose driver supports Vulkan 1.2, which current AMD, NVIDIA and Intel drivers do, or an Apple Silicon GPU. Otherwise they say why, and train on the CPU. Other integrated GPUs aren't used by default: they share the CPU's memory bandwidth, so they train no faster than the CPU. Runs with `--ir` train on the CPU, since the GPU doesn't support it yet. Where the training runs (the GPU's name, or the number of CPU threads) is printed at the start of training.
 
 To choose, give `--gpu` or `--cpu`:
 
@@ -151,6 +154,12 @@ nam-cpu-trainer -i input.wav -o output.wav -e 100 --cpu
 ```
 
 `--cpu` always trains on the CPU. `--gpu` uses any usable GPU, integrated ones included, and stops with an error if there isn't one, rather than falling back to the CPU.
+
+Before training, the GPU is checked against the CPU: both compute one mini-batch's gradients, first with an MSE loss (which checks the model's GPU code), then with the training loss. A line says how far they differ: typically 1e-7 to 1e-5 with MSE, and up to about 5e-4 with the default loss (MR-STFT is sensitive to float rounding in quiet frequency bands). If they don't match (more than 1e-3 with MSE or 1e-2 with the loss), or the GPU fails, training says why and uses the CPU instead. With `--gpu`, it stops with an error.
+
+`nam-cpu-trainer --gpu-check` runs that check on its own, on made-up audio, for the 3 and 8 channel models, and shows how long a mini-batch takes on the GPU and on the CPU. It needs no other options, so it's a quick way to see whether a machine's GPU works, and what to send in a bug report if it doesn't.
+
+On a Mac, GPU training runs on [MoltenVK](https://github.com/KhronosGroup/MoltenVK), which translates Vulkan to Metal. The Mac download uses the `libMoltenVK.dylib` next to the trainer first, then an installed Vulkan loader or MoltenVK (from LunarG's Vulkan SDK or Homebrew). Setting `GPUGRAD_VULKAN_LIBRARY` to a library's path uses that one instead (on any system), for example another Vulkan driver. GPU training on Macs is new and hasn't yet been tried on Apple hardware, so the output of `--gpu-check` is very welcome, whatever it says.
 
 The mini-batches train on the GPU, while the CPU threads still run validation after each epoch. The default loss (MSE and MR-STFT) and MSE alone run entirely on the GPU. Other losses (such as `esr`, or MR-STFT with `sc`) are computed on the CPU between the GPU's steps, which works, but is slower.
 
@@ -348,7 +357,7 @@ nam-cpu-trainer builds with CMake, from a recursive clone (`git clone --recursiv
 
 - Windows: install the Vulkan SDK, which sets the `VULKAN_SDK` environment variable.
 - Linux: install the Vulkan headers and loader, and `glslc` (on Ubuntu, `sudo apt install libvulkan-dev glslc`).
-- macOS: the GPU support is untested there, so it's only built when asked for with `-DCPUGRAD_GPU=ON`, after running the macOS Vulkan SDK's `setup-env.sh`.
+- macOS: install the macOS Vulkan SDK and run its `setup-env.sh` before configuring. To train on the GPU, copy the SDK's `libMoltenVK.dylib` next to `nam-cpu-trainer` (or install the SDK's system-wide files).
 
 `-DCPUGRAD_GPU=OFF` builds without it, and `-DCPUGRAD_GPU=ON` makes a missing SDK an error. The CMake output says which way it went.
 

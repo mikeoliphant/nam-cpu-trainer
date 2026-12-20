@@ -5,8 +5,10 @@ https://github.com/mikeoliphant/nam-cpu-trainer.
 
 This file covers the third-party code built into the release binaries. NeuralAudio is built without NAM Core and
 RTNeural (BUILD_NAMCORE and BUILD_RTNEURAL off), so neither is included, though NeuralAudio's own models are based on
-NAM Core's (see below). The Vulkan headers are built into the Windows and Linux builds (not macOS); the Vulkan loader is
-not included.
+NAM Core's (see below). The Vulkan headers are built into every build; the Vulkan loader is not included.
+
+The macOS release also includes MoltenVK (libMoltenVK.dylib, see below), whose license and those of the libraries built
+into it are in its licenses folder.
 
 The GUI (NamTrainerGui, in the gui folder of the Windows and Linux releases) is self-contained: its own third-party
 licenses (UILayout and the packages it uses, and the .NET runtime) are in gui/licenses.
@@ -332,7 +334,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ===============================================================================
-Vulkan headers (Windows and Linux builds only)
+Vulkan headers
 https://github.com/KhronosGroup/Vulkan-Headers
 ===============================================================================
 
@@ -739,3 +741,13 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+
+===============================================================================
+MoltenVK (macOS release only: libMoltenVK.dylib)
+https://github.com/KhronosGroup/MoltenVK
+===============================================================================
+
+MoltenVK is licensed under the Apache License 2.0. It is shipped unmodified, as built in LunarG's Vulkan SDK for macOS.
+Built into it is code from SPIRV-Cross and SPIRV-Tools (Apache License 2.0), SPIRV-Headers (a permissive Khronos
+license) and cereal (BSD 3-Clause License). The macOS release has their license texts in its licenses folder:
+MoltenVK.txt, SPIRV-Cross.txt, SPIRV-Tools.txt, SPIRV-Headers.txt and cereal.txt.

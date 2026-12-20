@@ -86,3 +86,27 @@ jobs:
 
     - name: Build GUI
       run: dotnet build gui/NamTrainerGui.slnx -c Release
+
+  # GPU training runs on MoltenVK, which ships next to the trainer. The smoke test checks that the trainer starts and
+  # falls back without Vulkan, and reports whether the runner's GPU (if it has one) matches the CPU.
+  build-mac:
+    name: Build Mac arm64
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v3.3.0
+      with:
+        submodules: recursive
+
+    - name: Install Vulkan SDK
+      run: bash .github/scripts/install-vulkan-sdk-mac.sh $VULKAN_SDK_VERSION
+
+    - name: Build
+      working-directory: ${{github.workspace}}/build
+      run: |
+        cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_OSX_ARCHITECTURES="arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET="13.3" -DTARGET_ARCH=apple-m1 -DCPUGRAD_GPU=ON
+        cmake --build . --config $BUILD_TYPE -j4
+
+    - name: GPU smoke test
+      run: |
+        cp "$MOLTENVK_DYLIB" build/
+        bash .github/scripts/mac-gpu-smoke-test.sh build

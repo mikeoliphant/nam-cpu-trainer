@@ -151,6 +151,8 @@ jobs:
         asset_name: ${{ env.ARCHIVE_NAME }}
         asset_content_type: application/zip
 
+  # With GPU training on MoltenVK, shipped next to the trainer (libMoltenVK.dylib, with its licenses), so it needs
+  # nothing installed. Without a usable GPU it trains on the CPU.
   build-mac-arm64:
     name: Build Mac arm64
     needs: create_release
@@ -161,20 +163,30 @@ jobs:
     - uses: actions/checkout@v3.3.0
       with:
         submodules: recursive
-        
+
+    - name: Install Vulkan SDK
+      run: bash .github/scripts/install-vulkan-sdk-mac.sh $VULKAN_SDK_VERSION
+
     - name: Build
       working-directory: ${{github.workspace}}/build
       run: |
-        cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_OSX_ARCHITECTURES="arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET="13.3" -DTARGET_ARCH=apple-m1
-        cmake --build . --config $BUILD_TYPE -j4  
+        cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_OSX_ARCHITECTURES="arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET="13.3" -DTARGET_ARCH=apple-m1 -DCPUGRAD_GPU=ON
+        cmake --build . --config $BUILD_TYPE -j4
+
     # Extracts to a nam-cpu-trainer folder. No GUI: UILayout doesn't support macOS yet.
     - name: Add Archive
       run: |
         mkdir -p stage/nam-cpu-trainer
-        cp build/nam-cpu-trainer build/nam-eval/nam-eval LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
+        cp build/nam-cpu-trainer build/nam-eval/nam-eval "$MOLTENVK_DYLIB" LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
+        bash .github/scripts/moltenvk-licenses.sh stage/nam-cpu-trainer
         codesign --force --sign - stage/nam-cpu-trainer/nam-cpu-trainer
         codesign --force --sign - stage/nam-cpu-trainer/nam-eval
+        codesign --force --sign - stage/nam-cpu-trainer/libMoltenVK.dylib
+        otool -L stage/nam-cpu-trainer/libMoltenVK.dylib
         tar -czf ${{ env.ARCHIVE_NAME }} -C stage nam-cpu-trainer
+
+    - name: GPU smoke test
+      run: bash .github/scripts/mac-gpu-smoke-test.sh stage/nam-cpu-trainer
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1

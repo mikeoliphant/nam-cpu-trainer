@@ -87,6 +87,9 @@ struct InitSource
 };
 
 // The impulse response to train after the A2 model
+// The training loss when none is given
+constexpr const char* DefaultLossSpec = "mse:1,mrstft:0.0005";
+
 struct IROptions
 {
 	size_t Taps = 0;	// 0 for none
@@ -206,7 +209,16 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	trainer.SetLearningRate(learningRate);
 	trainer.SetLearningRateDecay(learningRateDecay);
 	trainer.SetEpochCallback(StopEpochCallback);
-	trainer.TrainModel(capture.TrainInput(), capture.TrainTarget(), capture.TrainFrames, capture.ValidationInput(), capture.ValidationTarget(), capture.ValidationFrames);
+	try
+	{
+		trainer.TrainModel(capture.TrainInput(), capture.TrainTarget(), capture.TrainFrames, capture.ValidationInput(), capture.ValidationTarget(), capture.ValidationFrames);
+	}
+	catch (const MiniBatchTrainerError& e)
+	{
+		std::cerr << std::endl << "Can't train on the GPU: " << e.what() << std::endl;
+
+		return std::nullopt;
+	}
 
 	auto weights = trainer.GetBestWeights();
 
@@ -347,21 +359,24 @@ using A2Types = std::variant<std::nullptr_t, A2IRTrainer<1>, A2IRTrainer<2>, A2I
 enum class TrainOn
 {
 	Cpu,
-	Auto,	// a discrete GPU if there is one, otherwise the CPU (the default in GPU builds)
+	Auto,	// a discrete GPU or an Apple GPU if there is one, otherwise the CPU (the default in GPU builds)
 	Gpu		// the GPU, whatever kind it is, or an error
 };
 
-// gpu: train the mini-batches on the GPU (the CPU threads still do validation). discreteOnly: only on a discrete GPU.
-// Throws std::runtime_error if that isn't possible.
+// Off the CPU, the mini-batches train on the GPU (the CPU threads still do validation). Throws std::runtime_error if
+// there's no GPU to use. Training first checks the GPU against the CPU (see ModelTrainerT::SetMiniBatchTrainer()): if
+// that fails, auto mode trains on the CPU instead, and GPU mode throws MiniBatchTrainerError from TrainModel().
 template <int Channels>
-static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu, bool discreteOnly)
+static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, TrainOn trainOn)
 {
 	A2IRTrainer<Channels> trainer(numThreads, rand, [&] { return std::make_unique<A2IRBackpropT<A2Model<Channels>>>(activationType, ir.Taps, ir.LearningRateScale); });
 
-	if (gpu)
+	if (trainOn != TrainOn::Cpu)
 	{
 #ifdef NCT_GPU
-		trainer.SetMiniBatchTrainer(MakeA2GpuTrainer<Channels>(trainer, activationType, discreteOnly));
+		const bool autoMode = (trainOn == TrainOn::Auto);
+
+		trainer.SetMiniBatchTrainer(MakeA2GpuTrainer<Channels>(trainer, activationType, autoMode), autoMode);
 #else
 		throw std::runtime_error("this build of nam-cpu-trainer has no GPU support (build it with the Vulkan SDK installed)");
 #endif
@@ -370,26 +385,123 @@ static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t n
 	return trainer;
 }
 
-A2Types GetTrainer(size_t numChannels, ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, bool gpu, bool discreteOnly)
+A2Types GetTrainer(size_t numChannels, ActivationType activationType, size_t numThreads, std::mt19937& rand, const IROptions& ir, TrainOn trainOn)
 {
 	switch (numChannels)
 	{
 		case 1:
-			return MakeTrainer<1>(activationType, numThreads, rand, ir, gpu, discreteOnly);
+			return MakeTrainer<1>(activationType, numThreads, rand, ir, trainOn);
 		case 2:
-			return MakeTrainer<2>(activationType, numThreads, rand, ir, gpu, discreteOnly);
+			return MakeTrainer<2>(activationType, numThreads, rand, ir, trainOn);
 		case 3:
-			return MakeTrainer<3>(activationType, numThreads, rand, ir, gpu, discreteOnly);
+			return MakeTrainer<3>(activationType, numThreads, rand, ir, trainOn);
 		case 4:
-			return MakeTrainer<4>(activationType, numThreads, rand, ir, gpu, discreteOnly);
+			return MakeTrainer<4>(activationType, numThreads, rand, ir, trainOn);
 		case 8:
-			return MakeTrainer<8>(activationType, numThreads, rand, ir, gpu, discreteOnly);
+			return MakeTrainer<8>(activationType, numThreads, rand, ir, trainOn);
 		case 16:
-			return MakeTrainer<16>(activationType, numThreads, rand, ir, gpu, discreteOnly);
+			return MakeTrainer<16>(activationType, numThreads, rand, ir, trainOn);
 	}
 
 	return nullptr;
 }
+
+#ifdef NCT_GPU
+// --gpu-check: one model size's GPU gradients against the CPU's, on a mini-batch of the data. Returns whether they match.
+template <int Channels>
+static bool CheckGpu(ActivationType activationType, const LossSpec& lossSpec, const std::vector<float>& input, const std::vector<float>& target)
+{
+	std::mt19937 rand(123);
+
+	A2IRTrainer<Channels> trainer = MakeTrainer<Channels>(activationType, 0, rand, IROptions(), TrainOn::Gpu);
+
+	trainer.SetLoss(lossSpec);
+
+	// The first run also sets up the GPU's kernels. Of the next ones, the fastest times are shown (the GPU's clocks drop
+	// while it waits).
+	MiniBatchCheck check = trainer.CheckMiniBatchTrainer(input.data(), target.data(), input.size());
+
+	for (int run = 0; run < 3; run++)
+	{
+		const MiniBatchCheck next = trainer.CheckMiniBatchTrainer(input.data(), target.data(), input.size());
+		const double miniBatchTrainerMs = (run == 0) ? next.MiniBatchTrainerMs : std::min(check.MiniBatchTrainerMs, next.MiniBatchTrainerMs);
+		const double workersMs = (run == 0) ? next.WorkersMs : std::min(check.WorkersMs, next.WorkersMs);
+
+		check = next;
+		check.MiniBatchTrainerMs = miniBatchTrainerMs;
+		check.WorkersMs = workersMs;
+	}
+
+	std::cout << std::format("{:2} channels, {:9}: {}. Gradients differ by {:.2g} with MSE (at most {:.0e}), {:.2g} with the loss (at most {:.0e})", Channels,
+		(activationType == ActivationType::FastTanh) ? "Fasttanh" : "LeakyReLU", check.Passed() ? "ok" : "FAILED", check.ModelDifference, MiniBatchCheck::MaxModelDifference,
+		check.LossDifference, MiniBatchCheck::MaxLossDifference) << std::endl;
+
+	std::cout << std::format("              a mini-batch takes {:.1f} ms on the GPU, {:.1f} ms on {} CPU threads (fastest of 3)", check.MiniBatchTrainerMs, check.WorkersMs,
+		trainer.GetNumThreads()) << std::endl;
+
+	return check.Passed();
+}
+
+// --gpu-check: the GPU against the CPU, on made-up audio with the default loss, for a few model sizes. Returns the exit
+// code: 0 if the GPU can be used and matches the CPU.
+static int RunGpuCheck()
+{
+	// Filtered noise through a soft clipper: 20 training segments' worth, enough for a mini-batch at any model size
+	std::vector<float> input(20 * 8192);
+	std::vector<float> target(input.size());
+
+	std::mt19937 rand(123);
+	std::normal_distribution<float> noise(0, 0.3f);
+
+	float a = 0;
+	float b = 0;
+
+	for (size_t i = 0; i < input.size(); i++)
+	{
+		a = (0.9f * a) + (0.1f * noise(rand));
+		b = (0.95f * b) + (0.05f * noise(rand));
+
+		input[i] = 3 * a;
+		target[i] = (0.4f * std::tanh(5 * a)) + b;
+	}
+
+	const LossSpec lossSpec = ParseLossSpec(DefaultLossSpec);
+
+	try
+	{
+		std::mt19937 descriptionRand(123);
+
+		A2IRTrainer<3> trainer = MakeTrainer<3>(ActivationType::LeakyReLU, 0, descriptionRand, IROptions(), TrainOn::Gpu);
+
+		std::cout << "Checking " << trainer.GetTrainingDescription() << " against the CPU, on one mini-batch with the default loss (" << FormatLossSpec(lossSpec) << ")" << std::endl << std::endl;
+	}
+	catch (const std::exception& e)
+	{
+		std::cout << "No GPU to use: " << e.what() << std::endl;
+
+		return 1;
+	}
+
+	bool passed = true;
+
+	try
+	{
+		passed = CheckGpu<3>(ActivationType::LeakyReLU, lossSpec, input, target) && passed;
+		passed = CheckGpu<8>(ActivationType::LeakyReLU, lossSpec, input, target) && passed;
+		passed = CheckGpu<8>(ActivationType::FastTanh, lossSpec, input, target) && passed;
+	}
+	catch (const std::exception& e)
+	{
+		std::cout << std::endl << "The GPU failed: " << e.what() << std::endl;
+
+		return 1;
+	}
+
+	std::cout << std::endl << (passed ? "The GPU matches the CPU." : "The GPU doesn't match the CPU: training would use the CPU.") << std::endl;
+
+	return passed ? 0 : 1;
+}
+#endif
 
 // Parses --channels: one channel count, or a comma-separated list for a packed model. Returned smallest first.
 // Throws std::invalid_argument with a readable message.
@@ -537,10 +649,10 @@ int main(int argc, char* argv[])
 		.scan<'g', float>();
 
 	program.add_argument("-l", "--loss")
-		.default_value(std::string("mse:1,mrstft:0.0005"))
+		.default_value(std::string(DefaultLossSpec))
 		.nargs(1)
 		.metavar("<lossSpec>")
-		.help(WrapHelp(LossHelp(), "[default: \"mse:1,mrstft:0.0005\"]"));
+		.help(WrapHelp(LossHelp(), std::format("[default: \"{}\"]", DefaultLossSpec)));
 
 	program.add_argument("--lr")
 		.default_value(0.004f)
@@ -581,11 +693,15 @@ int main(int argc, char* argv[])
 
 	program.add_argument("--gpu")
 		.flag()
-		.help(WrapHelp("Train on the GPU (Vulkan), in GPU builds, or stop with an error if that isn't possible. Validation still runs on the CPU threads. Not with --ir yet. Without --gpu or --cpu, GPU builds train on a discrete GPU if there is one, and otherwise on the CPU"));
+		.help(WrapHelp("Train on the GPU (Vulkan), in GPU builds, or stop with an error if that isn't possible. Validation still runs on the CPU threads. Not with --ir yet. Without --gpu or --cpu, GPU builds train on a discrete GPU or an Apple GPU if there is one, and otherwise on the CPU"));
 
 	program.add_argument("--cpu")
 		.flag()
 		.help(WrapHelp("Train on the CPU, even in GPU builds"));
+
+	program.add_argument("--gpu-check")
+		.flag()
+		.help(WrapHelp("Check the GPU against the CPU on made-up audio (no other options needed), print the results and timings, and exit. The exit code is 0 if the GPU matches the CPU"));
 
 	program.add_argument("--stop-file")
 		.nargs(1)
@@ -598,6 +714,20 @@ int main(int argc, char* argv[])
 		.help(WrapHelp("Add a key=value string to the model's metadata. Can be given more than once, e.g.:\n"
 			"    -m name=\"Boss SD-1\" -m modeled_by=Mike\n"
 			"NAM's standard keys include name, modeled_by, gear_make, gear_model, gear_type and tone_type", "[may be repeated]"));
+
+	// --gpu-check runs on its own, without the options training requires
+	if (std::any_of(argv + 1, argv + argc, [](const char* arg) { return std::string_view(arg) == "--gpu-check"; }))
+	{
+		std::cout << std::endl << "nam-cpu-trainer v" << NCT_VERSION_STRING << std::endl << std::endl;
+
+#ifdef NCT_GPU
+		return RunGpuCheck();
+#else
+		std::cout << "This build of nam-cpu-trainer has no GPU support" << std::endl;
+
+		return 1;
+#endif
+	}
 
 	try
 	{
@@ -943,7 +1073,7 @@ int main(int argc, char* argv[])
 
 		try
 		{
-			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, trainOn != TrainOn::Cpu, trainOn == TrainOn::Auto);
+			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, trainOn);
 		}
 		catch (const std::runtime_error& e)
 		{
@@ -961,7 +1091,7 @@ int main(int argc, char* argv[])
 
 			rand.seed(seed);
 
-			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, false, false);
+			modelTrainerObj = GetTrainer(numChannels, activationType, numThreads, rand, ir, TrainOn::Cpu);
 		}
 
 		// Seeded from the (already copied) trainer seed, so --rand makes the noise repeatable too
@@ -972,6 +1102,13 @@ int main(int argc, char* argv[])
 		std::visit([&](auto& modelTrainer)
 		{
 			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr, ir, sections);
+
+			// A GPU that failed its check against the CPU isn't tried again for the remaining sizes
+			if constexpr (!std::is_same_v<std::decay_t<decltype(modelTrainer)>, std::nullptr_t>)
+			{
+				if ((trainOn == TrainOn::Auto) && !modelTrainer.HasMiniBatchTrainer())
+					trainOn = TrainOn::Cpu;
+			}
 
 		}, modelTrainerObj);
 
