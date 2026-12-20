@@ -16,15 +16,18 @@ namespace NamTrainerGui
     /// </summary>
     public class MainInterface : VerticalStack
     {
+        // The most characters a path box takes
+        const int MaxPathLength = 1024;
+
         static readonly string TrainerExeName = OperatingSystem.IsWindows() ? "nam-cpu-trainer.exe" : "nam-cpu-trainer";
 
         string saveFile;
 
         GuiOptions options;
 
-        FittedTextBlock trainerPathText;
-        FittedTextBlock inputPathText;
-        FittedTextBlock outputPathText;
+        TextBox trainerPathBox;
+        TextBox inputPathBox;
+        TextBox outputPathBox;
         DropDown<string> channelsDropDown;
         TextBox epochsBox;
         DropDown<string> trainOnDropDown;
@@ -167,8 +170,9 @@ namespace NamTrainerGui
                 ChildSpacing = 5
             };
 
-            stack.Children.Add(FileRow("Input (DI) file:", options.InputPath, out inputPathText, SelectInput));
-            stack.Children.Add(FileRow("Output (captured) file:", options.OutputPath, out outputPathText, SelectOutput));
+            stack.Children.Add(FileRow("Input (DI) file:", options.InputPath, out inputPathBox, SelectInput));
+            stack.Children.Add(FileRow("Output (captured) file:", options.OutputPath, out outputPathBox, SelectOutput));
+            stack.Children.Add(FileRow("Trainer:", options.TrainerPath, out trainerPathBox, SelectTrainer));
 
             channelsDropDown = new DropDown<string>()
             {
@@ -214,11 +218,18 @@ namespace NamTrainerGui
 
             epochsBox.SetText(options.Epochs.ToString());
 
-            // Channels and epochs on one row
+            // Channels, epochs and where to train on one row, each control right after its label (not in the file
+            // rows' column)
             HorizontalStack modelStack = new HorizontalStack()
             {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
                 ChildSpacing = 10
             };
+
+            modelStack.Children.Add(new TextBlock("Channels:")
+            {
+                VerticalAlignment = EVerticalAlignment.Center
+            });
 
             modelStack.Children.Add(channelsDropDown);
 
@@ -259,9 +270,7 @@ namespace NamTrainerGui
 
             modelStack.Children.Add(trainOnDropDown);
 
-            stack.Children.Add(Row("Channels:", modelStack));
-
-            stack.Children.Add(FileRow("Trainer:", options.TrainerPath, out trainerPathText, SelectTrainer));
+            stack.Children.Add(modelStack);
 
             return new Section(stack)
             {
@@ -288,7 +297,7 @@ namespace NamTrainerGui
             return row;
         }
 
-        static HorizontalStack FileRow(string label, string path, out FittedTextBlock pathText, Action selectAction)
+        HorizontalStack FileRow(string label, string path, out TextBox pathBox, Action selectAction)
         {
             HorizontalStack pathStack = new HorizontalStack()
             {
@@ -296,18 +305,24 @@ namespace NamTrainerGui
                 ChildSpacing = 10
             };
 
-            pathStack.Children.Add(new TextButton("Select")
+            // The path can be typed (taken on Enter, when training starts, and on closing) or chosen with Select
+            pathBox = new TextBox(MaxPathLength)
             {
-                ClickAction = selectAction
-            });
-
-            // Takes the rest of the row, and a path too long for it is cut with "..." (the whole path is its tooltip)
-            pathStack.Children.Add(pathText = new FittedTextBlock()
-            {
-                Text = string.IsNullOrEmpty(path) ? "(none)" : path,
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Center,
-                RequestTextWidth = false
+                Prompt = "(none)",
+                EnterAction = ReadPaths
+            };
+
+            pathBox.SetText(path);
+
+            pathStack.Children.Add(pathBox);
+
+            // At the right edge of the window
+            pathStack.Children.Add(new TextButton("Select")
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                ClickAction = selectAction
             });
 
             return Row(label, pathStack);
@@ -385,7 +400,7 @@ namespace NamTrainerGui
                 return;
 
             options.InputPath = path;
-            inputPathText.Text = path;
+            inputPathBox.SetText(path);
 
             PathsChanged();
         }
@@ -399,7 +414,7 @@ namespace NamTrainerGui
                 return;
 
             options.OutputPath = path;
-            outputPathText.Text = path;
+            outputPathBox.SetText(path);
 
             PathsChanged();
         }
@@ -412,7 +427,7 @@ namespace NamTrainerGui
                 return;
 
             options.TrainerPath = path;
-            trainerPathText.Text = path;
+            trainerPathBox.SetText(path);
 
             PathsChanged();
         }
@@ -429,6 +444,22 @@ namespace NamTrainerGui
             statusText.Text = text;
 
             UpdateContentLayout();
+        }
+
+        // Takes the paths typed in and saves them (they're checked when training starts)
+        void ReadPaths()
+        {
+            options.InputPath = ReadPath(inputPathBox);
+            options.OutputPath = ReadPath(outputPathBox);
+            options.TrainerPath = ReadPath(trainerPathBox);
+
+            SaveOptions();
+        }
+
+        // Without surrounding spaces or quotes (as in a path copied with Windows' "Copy as path")
+        static string ReadPath(TextBox box)
+        {
+            return box.GetText().Trim().Trim('"');
         }
 
         // Takes the epochs typed in, if valid, and saves them. Returns whether they were valid.
@@ -463,6 +494,8 @@ namespace NamTrainerGui
 
         void StartTraining()
         {
+            ReadPaths();
+
             if (!File.Exists(options.TrainerPath))
             {
                 Layout.Current.ShowContinuePopup("Please select the nam-cpu-trainer program.");
@@ -588,6 +621,9 @@ namespace NamTrainerGui
         /// </summary>
         public bool CanClose()
         {
+            // Keeps paths typed but not yet entered
+            ReadPaths();
+
             if (trainerProcess == null)
                 return true;
 
