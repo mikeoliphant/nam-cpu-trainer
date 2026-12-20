@@ -43,14 +43,17 @@ static double GetLevelAboveNormalizedDb(const std::vector<float>& capture, size_
 	return (20.0 * std::log10(rms)) - namtrain::NamTargetNormalizeDb;
 }
 
+static nlohmann::json ReadJsonFile(const std::filesystem::path& path)
+{
+	std::ifstream stream(path);
+
+	return nlohmann::json::parse(stream);
+}
+
 // The model's MR-STFT settings in training, from the loss that nam-cpu-trainer and hypertrainer save in its metadata.
 // Nothing if it has none, or wasn't trained with MR-STFT.
-static std::optional<cpugrad::LossTerm> ReadTrainedMrStft(const std::filesystem::path& namPath)
+static std::optional<cpugrad::LossTerm> ReadTrainedMrStft(const nlohmann::json& file)
 {
-	std::ifstream stream(namPath);
-
-	const nlohmann::json file = nlohmann::json::parse(stream);
-
 	if (!file.contains("metadata") || !file["metadata"].is_object())
 		return std::nullopt;
 
@@ -77,6 +80,261 @@ static std::optional<cpugrad::LossTerm> ReadTrainedMrStft(const std::filesystem:
 	}
 
 	return std::nullopt;
+}
+
+// A section ("train" or "validation") as nam-cpu-trainer saved it in a model's metadata ("13:"). A packed model's own
+// metadata has none, so it comes from its first submodel that has one (all its sizes train on the same sections).
+// Nothing for a model trained elsewhere, or before the trainer saved its sections.
+static std::optional<std::string> ReadTrainedSection(const nlohmann::json& file, const std::string& name)
+{
+	const nlohmann::json::json_pointer pointer("/metadata/nam_cpu_trainer/data/" + name + "/section");
+
+	if (file.contains(pointer) && file[pointer].is_string())
+		return file[pointer].get<std::string>();
+
+	const nlohmann::json::json_pointer submodelsPointer("/config/submodels");
+
+	if (!file.contains(submodelsPointer) || !file[submodelsPointer].is_array())
+		return std::nullopt;
+
+	for (const nlohmann::json& submodel : file[submodelsPointer])
+	{
+		if (!submodel.is_object() || !submodel.contains("model"))
+			continue;
+
+		std::optional<std::string> section = ReadTrainedSection(submodel["model"], name);
+
+		if (section)
+			return section;
+	}
+
+	return std::nullopt;
+}
+
+// The activation's name: a NAM activation is a name or { "type": name, ... }, and a list of them is shown as one name if
+// they're all the same
+static std::string ActivationName(const nlohmann::json& activation)
+{
+	if (activation.is_string())
+		return activation.get<std::string>();
+
+	if (activation.is_object())
+		return activation.at("type").get<std::string>();
+
+	if (!activation.is_array() || activation.empty())
+		return "unknown activation";
+
+	const std::string first = ActivationName(activation[0]);
+
+	for (const nlohmann::json& each : activation)
+	{
+		if (ActivationName(each) != first)
+			return "mixed activations";
+	}
+
+	return first;
+}
+
+// Adds the weights of a model and of the models in it
+static size_t CountWeights(const nlohmann::json& model)
+{
+	size_t count = model.contains("weights") ? model["weights"].size() : 0;
+
+	if (!model.contains("config"))
+		return count;
+
+	const nlohmann::json& config = model["config"];
+
+	if (config.contains("submodels"))
+	{
+		for (const nlohmann::json& submodel : config["submodels"])
+			count += CountWeights(submodel.at("model"));
+	}
+
+	if (config.contains("models"))
+	{
+		for (const nlohmann::json& part : config["models"])
+			count += CountWeights(part);
+	}
+
+	return count;
+}
+
+// One line on a model's structure (not a packed one's: see PrintModelSummary()). Throws nlohmann::json::exception if
+// the file isn't laid out as expected.
+static std::string ModelSummary(const nlohmann::json& model)
+{
+	const std::string architecture = model.at("architecture").get<std::string>();
+	const nlohmann::json& config = model.at("config");
+
+	if (architecture == "WaveNet")
+	{
+		std::string summary = "WaveNet";
+		size_t receptiveField = 0;	// the samples before the current one that it uses, as cpugrad counts it
+
+		for (const nlohmann::json& layers : config.at("layers"))
+		{
+			const nlohmann::json& dilations = layers.at("dilations");
+
+			// A2 gives each layer's kernel size, standard WaveNet one for all of them
+			for (size_t i = 0; i < dilations.size(); i++)
+			{
+				const size_t kernelSize = layers.contains("kernel_sizes") ? layers["kernel_sizes"].at(i).get<size_t>() : layers.at("kernel_size").get<size_t>();
+
+				receptiveField += (kernelSize - 1) * dilations[i].get<size_t>();
+			}
+
+			summary += std::format("{} {} channels x {} layer{}, {}", (summary == "WaveNet") ? ":" : ";", layers.at("channels").get<size_t>(), dilations.size(), (dilations.size() == 1) ? "" : "s", ActivationName(layers.at("activation")));
+
+			const bool gated = (layers.contains("gated") && layers["gated"].is_boolean() && layers["gated"].get<bool>()) ||
+				(layers.contains("gating_mode") && std::ranges::any_of(layers["gating_mode"], [](const nlohmann::json& mode) { return mode != "none"; }));
+
+			if (gated)
+				summary += ", gated";
+
+			// NAM Core can run it with fewer channels (its quality setting)
+			if (layers.contains("slimmable") && !layers["slimmable"].is_null())
+				summary += ", slimmable";
+
+			// An A2 head convolution (a standard WaveNet layer array's head is 1x1)
+			if (layers.contains("head") && layers["head"].is_object() && layers["head"].contains("kernel_size"))
+			{
+				const size_t headTaps = layers["head"]["kernel_size"].get<size_t>();
+
+				summary += std::format(", head {} taps", headTaps);
+
+				receptiveField += headTaps - 1;
+			}
+		}
+
+		const double sampleRate = model.contains("sample_rate") ? model["sample_rate"].get<double>() : 48000.0;
+
+		return summary + std::format(" (receptive field {} samples, {:.1f} ms)", receptiveField, 1000.0 * (double)receptiveField / sampleRate);
+	}
+
+	if (architecture == "Linear")
+		return std::format("impulse response, {} taps", config.at("receptive_field").get<size_t>());
+
+	if (architecture == "LSTM")
+		return std::format("LSTM, {} x {} hidden", config.at("num_layers").get<size_t>(), config.at("hidden_size").get<size_t>());
+
+	if (architecture == "Sequential")
+	{
+		std::string summary;
+
+		for (const nlohmann::json& part : config.at("models"))
+			summary += (summary.empty() ? "" : ", then ") + ModelSummary(part);
+
+		return summary;
+	}
+
+	return architecture;
+}
+
+// Prints the model's structure: one line, or one per size for a packed model, with the quality settings each size is
+// used for (as NeuralAudio and NAM Core pick them: each covers settings below its max_value, and the largest also those
+// at or above it). evaluatesOneQuality is for -q, which picks one of them.
+static void PrintModelSummary(const nlohmann::json& namFile, bool evaluatesOneQuality)
+{
+	try
+	{
+		// Like a Keras (RTNeural) .json model
+		if (!namFile.contains("architecture"))
+		{
+			std::cout << "Model: not in NAM's format (no summary)" << std::endl;
+
+			return;
+		}
+
+		if (namFile.at("architecture") != "SlimmableContainer")
+		{
+			std::cout << "Model: " << ModelSummary(namFile) << std::format(", {} weights", CountWeights(namFile)) << std::endl;
+
+			return;
+		}
+
+		std::vector<const nlohmann::json*> submodels;
+
+		for (const nlohmann::json& submodel : namFile.at("config").at("submodels"))
+			submodels.push_back(&submodel);
+
+		std::ranges::sort(submodels, [](const nlohmann::json* a, const nlohmann::json* b) { return a->at("max_value").get<double>() < b->at("max_value").get<double>(); });
+
+		std::cout << "Model: packed, " << submodels.size() << " sizes" << std::endl;
+
+		double low = 0;
+
+		for (size_t i = 0; i < submodels.size(); i++)
+		{
+			const double maxValue = submodels[i]->at("max_value").get<double>();
+			const nlohmann::json& model = submodels[i]->at("model");
+
+			std::string range;
+
+			if (submodels.size() == 1)
+				range = "all";
+			else if (i == 0)
+				range = std::format("< {:g}", maxValue);
+			else if (i == submodels.size() - 1)
+				range = std::format(">= {:g}", low);
+			else
+				range = std::format("{:g} to < {:g}", low, maxValue);
+
+			std::cout << "  Quality " << range << ": " << ModelSummary(model) << std::format(", {} weights", CountWeights(model)) << std::endl;
+
+			low = maxValue;
+		}
+
+		if ((submodels.size() > 2) && !evaluatesOneQuality)
+			std::cout << "  (without -q, only the smallest and largest sizes are evaluated)" << std::endl;
+	}
+	catch (const nlohmann::json::exception& e)
+	{
+		std::cout << "Model: couldn't read its structure (" << e.what() << ")" << std::endl;
+	}
+}
+
+enum class SectionSource
+{
+	CommandLine,
+	Model,
+	Default
+};
+
+struct ChosenSection
+{
+	namtrain::CaptureSection Section;
+	std::string Text;
+	SectionSource Source;
+};
+
+// A section from the command line if it was given there, else from the model's metadata if it has it, else the default.
+// Throws std::runtime_error if the model's is invalid.
+static ChosenSection ChooseSection(const std::optional<ChosenSection>& fromCommandLine, const nlohmann::json& namFile, const std::string& name, std::string_view defaultText)
+{
+	if (fromCommandLine)
+		return *fromCommandLine;
+
+	const std::optional<std::string> fromModel = ReadTrainedSection(namFile, name);
+
+	if (!fromModel)
+		return { namtrain::ParseCaptureSection(defaultText), std::string(defaultText), SectionSource::Default };
+
+	try
+	{
+		return { namtrain::ParseCaptureSection(*fromModel), std::string(namtrain::TrimSpaces(*fromModel)), SectionSource::Model };
+	}
+	catch (const std::exception& e)
+	{
+		throw std::runtime_error(std::format("Invalid data.{}.section in the model's metadata: {}", name, e.what()));
+	}
+}
+
+static bool IsSameSection(const namtrain::CaptureSection& section, std::string_view text)
+{
+	const namtrain::CaptureSection other = namtrain::ParseCaptureSection(text);
+
+	return (section.Start == other.Start) && (section.End == other.End);
 }
 
 // Prints the delay, MSE, ESR and MR-STFT of a model's output against the capture over numFrames from offset. MR-STFT is
@@ -210,45 +468,44 @@ int main(int argc, char* argv[])
 {
 	argparse::ArgumentParser program("nam-eval", NCT_VERSION_STRING);
 
+	program.set_usage_max_line_width(namtrain::TerminalWidth() - 2);
+
 	program.add_argument("-n", "--nam")
 		.nargs(1)
 		.required()
 		.metavar("<model.nam>")
-		.help("NAM model to evaluate");
+		.help(namtrain::WrapHelp("NAM model to evaluate", "[required]"));
 
 	program.add_argument("-i", "--input")
 		.nargs(1)
-		.required()
 		.metavar("<input.wav>")
-		.help("Input .wav file used for the capture");
+		.help(namtrain::WrapHelp("Input .wav file used for the capture (needed for -o and -r)"));
 
 	program.add_argument("-o", "--output")
 		.nargs(1)
 		.metavar("<output.wav>")
-		.help("Output (captured) .wav file: evaluates the model over its validation section (the last 9 s by default), and measures its zippering on slowly fading notes");
+		.help(namtrain::WrapHelp("Output (captured) .wav file: evaluates the model over its validation section (the last 9 s by default). The model's zippering on slowly fading notes is measured with or without it, but not when only rendering (-r)"));
 
 	program.add_argument("-r", "--render")
 		.nargs(1)
 		.metavar("<render.wav>")
-		.help("Writes the model's output over the whole input (from a prewarmed start) as a 32-bit float .wav file");
+		.help(namtrain::WrapHelp("Writes the model's output over the whole input (from a prewarmed start) as a 32-bit float .wav file"));
 
 	program.add_argument("--train-section")
-		.default_value(std::string(namtrain::NamTrainSection))
 		.nargs(1)
 		.metavar("<start:end>")
-		.help("The capture's training section, as nam-cpu-trainer's --train-section. The output's level is measured over it, as the trainer measures it to normalize its target");
+		.help(namtrain::WrapHelp("The capture's training section, as nam-cpu-trainer's --train-section. The output's level is measured over it, as the trainer measures it to normalize its target. Without it, the one saved in the model's metadata by nam-cpu-trainer, else \"13:\""));
 
 	program.add_argument("--validation-section")
-		.default_value(std::string(namtrain::NamValidationSection))
 		.nargs(1)
 		.metavar("<start:end>")
-		.help("The section of the capture to evaluate the model over, as nam-cpu-trainer's --validation-section. Without either section option, an output of 22 s or less is evaluated over its last 9 s, with the level measured over all of it");
+		.help(namtrain::WrapHelp("The section of the capture to evaluate the model over, as nam-cpu-trainer's --validation-section. Without it, the one saved in the model's metadata by nam-cpu-trainer, else \"-9:\". With both sections the defaults, an output of 22 s or less is evaluated over its last 9 s, with the level measured over all of it"));
 
 	program.add_argument("-q", "--quality")
 		.default_value(1.0f)
 		.nargs(1)
 		.metavar("<0-1>")
-		.help("Quality setting, which picks the model used from a packed model (as a player's setting would)")
+		.help(namtrain::WrapHelp("Quality setting, which picks the model used from a packed model (as a player's setting would). Without it, a packed model is evaluated at 0 and 1 (its smallest and largest sizes), and rendered at 1", "[default: 1]"))
 		.scan<'g', float>();
 
 	try
@@ -271,27 +528,33 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	if (!program.is_used("--output") && !program.is_used("--render"))
+	if ((program.is_used("--output") || program.is_used("--render")) && !program.is_used("--input"))
 	{
-		std::cerr << "Give an output file to evaluate against (-o), a file to render to (-r), or both" << std::endl << std::endl;
+		std::cerr << "-o and -r need the input file (-i)" << std::endl << std::endl;
 		std::cerr << program;
 
 		return 1;
 	}
 
 	std::filesystem::path namPath = program.get("--nam");
-	std::filesystem::path inputPath = program.get("--input");
 	float quality = program.get<float>("--quality");
 
-	// A value starting with "-" has a space before it (ArgumentsWithDashValues), which ParseCaptureSection() ignores
-	namtrain::CaptureSection trainSection;
-	namtrain::CaptureSection validationSection;
+	// The sections given on the command line. Those not given come from the model's metadata, or the defaults
+	// (ChooseSection()). A value starting with "-" has a space before it (ArgumentsWithDashValues), which
+	// ParseCaptureSection() ignores.
+	std::optional<ChosenSection> trainOption;
+	std::optional<ChosenSection> validationOption;
 
-	for (auto [option, section] : { std::pair { "--train-section", &trainSection }, std::pair { "--validation-section", &validationSection } })
+	for (auto [option, section] : { std::pair { "--train-section", &trainOption }, std::pair { "--validation-section", &validationOption } })
 	{
+		if (!program.is_used(option))
+			continue;
+
+		const std::string text = program.get(option);
+
 		try
 		{
-			*section = namtrain::ParseCaptureSection(program.get(option));
+			*section = ChosenSection { namtrain::ParseCaptureSection(text), std::string(namtrain::TrimSpaces(text)), SectionSource::CommandLine };
 		}
 		catch (const std::exception& e)
 		{
@@ -301,13 +564,19 @@ int main(int argc, char* argv[])
 		}
 	}
 
-	const bool sectionsGiven = program.is_used("--train-section") || program.is_used("--validation-section");
-
 	try
 	{
-		std::vector<float> inData = namtrain::LoadMonoAudio(inputPath);
+		const nlohmann::json namFile = ReadJsonFile(namPath);
 
-		// Each gets its own model, so neither's state carries into the other
+		// Only rendering evaluates nothing, and renders at one quality
+		PrintModelSummary(namFile, program.is_used("--quality") || (program.is_used("--render") && !program.is_used("--output")));
+
+		std::vector<float> inData;
+
+		if (program.is_used("--input"))
+			inData = namtrain::LoadMonoAudio(program.get("--input"));
+
+		// Each gets its own model, so no model's state carries into another
 		if (program.is_used("--render"))
 		{
 			std::filesystem::path renderPath = program.get("--render");
@@ -321,13 +590,22 @@ int main(int argc, char* argv[])
 			WriteFloatWav(renderPath, rendered, namtrain::NamSampleRate);
 
 			std::cout << "Rendered " << inData.size() << " samples to " << renderPath.string() << std::endl;
+
+			// Only rendering
+			if (!program.is_used("--output"))
+				return 0;
 		}
 
-		if (program.is_used("--output"))
+		const bool scoreCapture = program.is_used("--output");
+
+		std::vector<float> targetData;
+		namtrain::CaptureRegions regions {};
+
+		if (scoreCapture)
 		{
 			std::filesystem::path capturePath = program.get("--output");
 
-			std::vector<float> targetData = namtrain::LoadMonoAudio(capturePath);
+			targetData = namtrain::LoadMonoAudio(capturePath);
 
 			const size_t numFrames = targetData.size();
 
@@ -338,9 +616,26 @@ int main(int argc, char* argv[])
 				return 1;
 			}
 
-			namtrain::CaptureRegions regions;
+			const ChosenSection train = ChooseSection(trainOption, namFile, "train", namtrain::NamTrainSection);
+			const ChosenSection validation = ChooseSection(validationOption, namFile, "validation", namtrain::NamValidationSection);
 
-			if (!sectionsGiven && (numFrames <= (namtrain::NamTrainStartFrames + namtrain::NamValidationFrames)))
+			std::string fromModel;
+
+			if (train.Source == SectionSource::Model)
+				fromModel += " --train-section " + train.Text;
+
+			if (validation.Source == SectionSource::Model)
+				fromModel += " --validation-section " + validation.Text;
+
+			if (!fromModel.empty())
+				std::cout << "Sections from the model:" << fromModel << std::endl;
+
+			// NAM's standard layout, unless a section was given on the command line (a model's saved sections are its
+			// trainer's defaults when none were given there)
+			const bool standardLayout = (train.Source != SectionSource::CommandLine) && (validation.Source != SectionSource::CommandLine) &&
+				IsSameSection(train.Section, namtrain::NamTrainSection) && IsSameSection(validation.Section, namtrain::NamValidationSection);
+
+			if (standardLayout && (numFrames <= (namtrain::NamTrainStartFrames + namtrain::NamValidationFrames)))
 			{
 				// Too short for NAM's standard layout (like AmpCreator's short rigs): the last 9 s, with the level measured
 				// over the whole capture
@@ -357,7 +652,7 @@ int main(int argc, char* argv[])
 			{
 				try
 				{
-					regions = namtrain::ResolveCaptureSections(trainSection, validationSection, numFrames);
+					regions = namtrain::ResolveCaptureSections(train.Section, validation.Section, numFrames);
 				}
 				catch (const std::runtime_error& e)
 				{
@@ -367,24 +662,40 @@ int main(int argc, char* argv[])
 				}
 			}
 
-			const size_t verifyOffset = regions.ValidationStart;
-			const size_t verifyFrames = regions.ValidationEnd - regions.ValidationStart;
-
 			auto seconds = [](size_t frames) { return namtrain::FormatSeconds((double)frames / namtrain::NamSampleRate); };
 
-			std::cout << "Validation section: " << seconds(regions.ValidationStart) << " s to " << seconds(regions.ValidationEnd) << " s (" << seconds(verifyFrames) << " s)" << std::endl;
+			std::cout << "Validation section: " << seconds(regions.ValidationStart) << " s to " << seconds(regions.ValidationEnd) << " s (" << seconds(regions.ValidationEnd - regions.ValidationStart) << " s)" << std::endl;
+		}
 
-			auto model = LoadModel(namPath, quality);
+		const std::optional<cpugrad::LossTerm> trainedMrStft = scoreCapture ? ReadTrainedMrStft(namFile) : std::nullopt;
+		const double levelDb = scoreCapture ? GetLevelAboveNormalizedDb(targetData, regions.TrainStart, regions.TrainEnd) : 0;
+
+		// Without -q, a packed model is evaluated at quality 0 and 1.
+		// TODO: that's its smallest and largest sizes only. NeuralAudio doesn't expose a composite model's submodels (their
+		// max_value thresholds), so a pack of three or more sizes isn't fully covered. Evaluate every size once it does.
+		std::vector<float> qualities = { program.is_used("--quality") ? quality : 0.0f };
+
+		for (size_t i = 0; i < qualities.size(); i++)
+		{
+			auto model = LoadModel(namPath, qualities[i]);
 
 			if (model->HasQualityScaling())
-				std::cout << "Packed model, quality setting: " << model->GetQualityScaleFactor() << std::endl;
+			{
+				if (!program.is_used("--quality") && (qualities.size() == 1))
+					qualities.push_back(1.0f);
 
-			EvaluateModel(*model, inData, targetData, verifyOffset, verifyFrames, ReadTrainedMrStft(namPath), GetLevelAboveNormalizedDb(targetData, regions.TrainStart, regions.TrainEnd));
+				std::cout << std::endl << "Packed model, quality setting: " << model->GetQualityScaleFactor() << std::endl;
+			}
 
-			// A new model, so the capture's audio isn't still in its state
-			auto fadeModel = LoadModel(namPath, quality);
+			if (scoreCapture)
+			{
+				EvaluateModel(*model, inData, targetData, regions.ValidationStart, regions.ValidationEnd - regions.ValidationStart, trainedMrStft, levelDb);
 
-			EvaluateFades(*fadeModel);
+				// A new model, so the capture's audio isn't still in its state
+				model = LoadModel(namPath, qualities[i]);
+			}
+
+			EvaluateFades(*model);
 		}
 	}
 	catch (const std::exception& e)

@@ -54,8 +54,9 @@ namespace namtrain
 		return std::clamp(width, (size_t)80, (size_t)120);
 	}
 
-	// argparse starts the help text 2 columns after the longest option (--validation-section <start:end>), at column 36.
-	// Keep 2 columns spare at the right edge.
+	// argparse starts the help text 2 columns after the longest option, at column 36. That's --validation-section
+	// <start:end> in both nam-cpu-trainer and nam-eval: a longer option in either needs this changed. Keep 2 columns spare
+	// at the right edge.
 	constexpr size_t HelpColumn = 36;
 	inline const size_t HelpWidth = TerminalWidth() - HelpColumn - 2;
 

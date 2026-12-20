@@ -195,10 +195,21 @@ Whatever the training loss, the best epoch is always chosen by validation ESR.
 nam-eval --nam model.nam --input input.wav --output output.wav
 ```
 
-It plays the input through the model and compares the result with the output over the validation section, printing the MSE, ESR and MR-STFT, and the model's [zippering](#zippering):
+It prints a summary of the model's structure, then plays the input through the model and compares the result with the output over the validation section, printing the MSE, ESR and MR-STFT, and the model's [zippering](#zippering). A packed model is evaluated at quality 0 and 1 (its smallest and largest sizes):
 
 ```
+Model: packed, 2 sizes
+  Quality < 0.5: WaveNet: 3 channels x 23 layers, LeakyReLU, head 16 taps (receptive field 6346 samples, 132.2 ms), 1871 weights
+  Quality >= 0.5: WaveNet: 8 channels x 23 layers, LeakyReLU, head 16 taps (receptive field 6346 samples, 132.2 ms), 12146 weights
 Validation section: 181 s to 190 s (9 s)
+
+Packed model, quality setting: 0
+Delay samples: 1
+MSE: 0.00001634
+ESR: 0.00082672
+MR-STFT: 0.18950820
+Zippering: -62.7 dB (110 Hz: -60.4, 220 Hz: -61.9, 440 Hz: -65.7)
+
 Packed model, quality setting: 1
 Delay samples: 1
 MSE: 0.00000309
@@ -207,7 +218,7 @@ MR-STFT: 0.08203074
 Zippering: -69.1 dB (110 Hz: -66.3, 220 Hz: -69.1, 440 Hz: -72.1)
 ```
 
-Validation ESR moves around from epoch to epoch during training, so this gives a steadier number for comparing models. `--quality` picks the model to evaluate from a packed model (1, the default, is the largest), and `--render <file.wav>` writes the model's output over the whole input. A model trained with `--train-section` or `--validation-section` should be evaluated with the same ones (see [Training and validation sections](#training-and-validation-sections)).
+Validation ESR moves around from epoch to epoch during training, so this gives a steadier number for comparing models. `--quality` evaluates one size of a packed model, as a player's quality setting would pick it, and `--render <file.wav>` writes the model's output over the whole input (at quality 1 unless `--quality` is given). With only `--nam`, it prints the summary and the zippering. A model trained by nam-cpu-trainer is evaluated over the sections saved in its metadata, and prints "Sections from the model: ..." (see [Training and validation sections](#training-and-validation-sections)).
 
 ### Zippering
 
@@ -287,7 +298,7 @@ The validation section can come before or after the training section, but they c
 
 Only giving one of them keeps the other's default: `--validation-section :9` alone trains from 13 s to the end. The trainer prints where the sections are in the capture before training, and the model's metadata records them.
 
-`nam-eval` takes the same two options, so a model trained with other sections can be scored over the same validation section (it measures the capture's level over the training section, as the trainer does).
+`nam-eval` scores a model over its validation section, and measures the capture's level over the training section, as the trainer does. It takes each section from its option if given, else from the model's metadata (for a model trained by nam-cpu-trainer), else the default. So a model trained with other sections is scored over the same ones without giving them again, and the options are for models trained elsewhere, or for scoring over another part of the capture.
 
 ### Config files
 
