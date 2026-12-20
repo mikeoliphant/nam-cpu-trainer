@@ -75,21 +75,24 @@ public:
 
 		trainingContext->GetBufferArena().template GetBuffer<Channels>(activationOut, numSamplesOut);
 
-		// If the activation can do backward from its output, the pre-activation values aren't kept: the conv
-		// is computed straight into activationOut and the activation applied in place
-		const bool storePreActivation = !activation.CanBackwardFromOutput();
-
-		if (storePreActivation)
-			trainingContext->GetBufferArena().template GetBuffer<Channels>(convOut, numSamplesOut);
-
-		auto& preActivation = storePreActivation ? convOut : activationOut;
-
-		// The conv plus the condition's 1x1 mix-in (one kernel on the GPU)
 		size_t conditionOffset = condition.GetNumCols() - numSamplesOut;
-		Backend::Conv1DForwardMixIn(conv, input, conditionMixIn, condition.Slice(conditionOffset, numSamplesOut), preActivation);
+		auto layerCondition = condition.Slice(conditionOffset, numSamplesOut);
 
-		// The activation's last columns also go to the head
-		Backend::ActivationForwardAddTail(activation, preActivation, activationOut, headOutput);
+		// If the activation can do backward from its output, the pre-activation values aren't kept: the conv, the
+		// condition's 1x1 mix-in and the activation go straight into activationOut (one kernel on the GPU, for
+		// LeakyReLU). The activation's last columns also go to the head.
+		if (activation.CanBackwardFromOutput())
+		{
+			Backend::Conv1DForwardMixInActivation(conv, input, conditionMixIn, layerCondition, activation, activationOut, headOutput);
+
+			return;
+		}
+
+		trainingContext->GetBufferArena().template GetBuffer<Channels>(convOut, numSamplesOut);
+
+		Backend::Conv1DForwardMixIn(conv, input, conditionMixIn, layerCondition, convOut);
+
+		Backend::ActivationForwardAddTail(activation, convOut, activationOut, headOutput);
 	}
 
 	void Backward(const Span<Channels>& input, const Span<ConditionSize>& condition, const Span<Channels>& dOutput, const Span<Channels>& dHeadOutput, const Span<Channels>& dInput)
@@ -101,10 +104,19 @@ public:
 
 		auto scratch = trainingContext->GetBufferArena().template GetScratchBuffer<Channels>(numSamplesOut);
 
-		// The 1x1's input gradient, plus the head's gradient in its last columns (dHeadOutput is always smaller)
-		Backend::DenseBackwardAdd(oneByOne, activationOut, dOutput, scratch, dHeadOutput);
+		// The 1x1's input gradient, plus the head's gradient in its last columns (dHeadOutput is always smaller), then
+		// the activation's backward (in place). From the activation's output, in the 1x1's kernel on the GPU (for
+		// LeakyReLU), if the activation can.
+		if (activation.CanBackwardFromOutput())
+		{
+			Backend::DenseBackwardAddActivation(oneByOne, activationOut, dOutput, scratch, dHeadOutput, activation, activationOut);
+		}
+		else
+		{
+			Backend::DenseBackwardAdd(oneByOne, activationOut, dOutput, scratch, dHeadOutput);
 
-		ActivationBackward(0, numSamplesOut, scratch, scratch);	// activation backward can be done in place
+			ActivationBackward(0, numSamplesOut, scratch, scratch);
+		}
 
 		size_t conditionOffset = condition.GetNumCols() - numSamplesOut;
 		conditionMixIn.BackwardNoDInput(condition.Slice(conditionOffset, numSamplesOut), scratch);
