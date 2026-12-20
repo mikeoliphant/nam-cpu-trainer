@@ -16,9 +16,7 @@ namespace NamTrainerGui
     public class ProgressGraph : UIElement
     {
         UIImage image;
-        UIColor[] pixels;
-        int imageWidth;
-        int imageHeight;
+        GraphRenderer renderer;
 
         List<double> values;
         int drawnCount = -1;
@@ -29,6 +27,10 @@ namespace NamTrainerGui
         public UIColor BestColor { get; set; }
         public UIColor GridColor { get; set; }
 
+        /// <summary>The loss line's width, and the best-so-far line's, in layout units.</summary>
+        public float LineWidth { get; set; } = 1.75f;
+        public float BestLineWidth { get; set; } = 1;
+
         /// <summary>The value at the top of the graph, as last drawn (0 when there's nothing to draw).</summary>
         public double TopValue { get; private set; }
 
@@ -38,7 +40,8 @@ namespace NamTrainerGui
 
             LineColor = theme.Accent;
             FillColor = new UIColor(theme.Accent.R, theme.Accent.G, theme.Accent.B, (byte)40);
-            BestColor = theme.MutedText;
+            // A soft yellow: stands apart from the blue loss line without the theme's orange Warning look
+            BestColor = new UIColor(224, 196, 80);
             GridColor = theme.Border;
         }
 
@@ -91,47 +94,50 @@ namespace NamTrainerGui
                 return;
 
             // A new image for a new size (the window was resized, or the display scale changed)
-            if ((image == null) || (width != imageWidth) || (height != imageHeight))
+            if ((image == null) || (width != renderer.Width) || (height != renderer.Height))
             {
                 image?.Texture.Dispose();
 
                 image = new UIImage(width, height);
-                pixels = new UIColor[width * height];
-
-                imageWidth = width;
-                imageHeight = height;
+                renderer = new GraphRenderer(width, height);
 
                 needsRender = true;
             }
 
             if (needsRender)
             {
-                Render();
+                Render(scale);
 
-                image.SetData(pixels);
+                image.SetData(renderer.Pixels);
 
                 needsRender = false;
             }
 
-            Layout.Current.GraphicsContext.DrawImage(image, new Rectangle(0, 0, imageWidth, imageHeight),
+            Layout.Current.GraphicsContext.DrawImage(image, new Rectangle(0, 0, renderer.Width, renderer.Height),
                 new RectF(ContentBounds.X, ContentBounds.Y, ContentBounds.Width, ContentBounds.Height), UIColor.White);
         }
 
-        void Render()
+        void Render(float scale)
         {
-            Array.Clear(pixels);
-
-            // A line at half the top value
-            FillRows(0, imageWidth - 1, imageHeight / 2, imageHeight / 2, GridColor);
+            renderer.Clear();
 
             int count = (values != null) ? values.Count : 0;
+
+            float lineWidth = LineWidth * scale;
+
+            // Room for the whole line when it's at the top or the bottom
+            renderer.Margin = lineWidth / 2;
+
+            if (count > 0)
+                renderer.FillUnder(values, TopValue, FillColor);
+
+            // A line at half the top value, over the fill
+            renderer.DrawRow(renderer.Height / 2, GridColor);
 
             if (count == 0)
                 return;
 
-            int thickness = Math.Max(1, (int)Math.Round(Layout.Current.TotalScale * 1.5f));
-
-            // The best value so far under the loss itself
+            // The best value so far, over the loss itself
             List<double> best = new(count);
 
             double bestSoFar = double.MaxValue;
@@ -143,65 +149,9 @@ namespace NamTrainerGui
                 best.Add(bestSoFar);
             }
 
-            DrawCurve(values, LineColor, FillColor, thickness);
+            renderer.DrawLine(values, TopValue, LineColor, lineWidth);
 
-            DrawCurve(best, BestColor, UIColor.Transparent, Math.Max(1, thickness / 2));
-        }
-
-        // The curve column by column: each column's value interpolated between the epochs either side, joined to the
-        // column before it with a vertical run so the line stays unbroken
-        void DrawCurve(List<double> curve, UIColor lineColor, UIColor fillColor, int thickness)
-        {
-            int count = curve.Count;
-            int previousRow = -1;
-
-            for (int x = 0; x < imageWidth; x++)
-            {
-                double position = (count > 1) ? ((double)x * (count - 1) / (imageWidth - 1)) : 0;
-
-                int index = Math.Min((int)position, count - 1);
-                double fraction = position - index;
-
-                double value = (index + 1 < count) ? (curve[index] + ((curve[index + 1] - curve[index]) * fraction)) : curve[index];
-
-                int row = ValueToRow(value);
-
-                if (fillColor.A > 0)
-                    FillRows(x, x, row, imageHeight - 1, fillColor, keepDrawn: true);
-
-                int top = (previousRow < 0) ? row : Math.Min(row, previousRow);
-                int bottom = (previousRow < 0) ? row : Math.Max(row, previousRow);
-
-                FillRows(x, x, top, bottom + thickness - 1, lineColor);
-
-                previousRow = row;
-            }
-        }
-
-        // Zero at the bottom row, the top value at row 0 (values above it stay at the top)
-        int ValueToRow(double value)
-        {
-            double fraction = Math.Clamp(value / TopValue, 0, 1);
-
-            return (imageHeight - 1) - (int)Math.Round(fraction * (imageHeight - 1));
-        }
-
-        // keepDrawn: only where nothing is drawn yet (an area fill behind the grid line)
-        void FillRows(int startX, int endX, int startRow, int endRow, UIColor color, bool keepDrawn = false)
-        {
-            startRow = Math.Max(startRow, 0);
-            endRow = Math.Min(endRow, imageHeight - 1);
-
-            for (int row = startRow; row <= endRow; row++)
-            {
-                int rowStart = row * imageWidth;
-
-                for (int x = startX; x <= endX; x++)
-                {
-                    if (!keepDrawn || (pixels[rowStart + x].A == 0))
-                        pixels[rowStart + x] = color;
-                }
-            }
+            renderer.DrawLine(best, TopValue, BestColor, BestLineWidth * scale);
         }
     }
 }

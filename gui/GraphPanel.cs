@@ -70,7 +70,7 @@ namespace NamTrainerGui
 
             if (model != null)
             {
-                title = model.Channels + " channels: " + summary.ValidationLossName + " per epoch (gray: best so far)";
+                title = model.Channels + " channels: " + summary.ValidationLossName + " per epoch (yellow: best so far)";
 
                 if (graph.TopValue > 0)
                     top = "Top: " + graph.TopValue.ToString("G3", CultureInfo.InvariantCulture);
