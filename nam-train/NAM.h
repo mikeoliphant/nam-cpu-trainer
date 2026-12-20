@@ -157,6 +157,9 @@ public:
 		return conv.GetReceptiveField();
 	}
 
+	// GetNumWeights(), known at compile time: the conv (with bias), the condition mix-in and the 1x1 (with bias)
+	static constexpr size_t NumWeights = ((size_t)Channels * Channels * KernelSize + Channels) + ((size_t)ConditionSize * Channels) + ((size_t)Channels * Channels + Channels);
+
 	size_t GetNumWeights() override
 	{
 		return conv.GetNumWeights() + oneByOne.GetNumWeights() + conditionMixIn.GetNumWeights();;
@@ -238,6 +241,8 @@ class A2BackpropT : public Backend::template Model<InOutChannels, InOutChannels>
 	{
 		using type = std::tuple<WaveNetLayerBackpropT<T, InOutChannels, Channels, kernelSizeVals, dilationVals, Backend>...>;
 
+		static constexpr size_t NumWeights = (WaveNetLayerBackpropT<T, InOutChannels, Channels, kernelSizeVals, dilationVals, Backend>::NumWeights + ...);
+
 		// The layers can't be copied, so they're constructed in place
 		static type Create(ActivationType activationType)
 		{
@@ -257,6 +262,10 @@ public:
 	// The head's weights and biases, the last ones in GetWeights() order. The head is linear, so scaling them scales
 	// the model's output.
 	static constexpr size_t NumHeadWeights = (InOutChannels * Channels * HeadKernelSize) + InOutChannels;
+
+	// GetNumWeights(), known at compile time (for code that sizes things by the model, such as a layer that generates
+	// its weights): the layers, the head and the input rechannel
+	static constexpr size_t NumWeights = LayersCreator::NumWeights + NumHeadWeights + ((size_t)InOutChannels * Channels);
 
 	// The activation is the same for every layer. LeakyReLU is the standard A2's. FastTanh is smooth, so it avoids zippering.
 	explicit A2BackpropT(ActivationType activationType = ActivationType::LeakyReLU) :
