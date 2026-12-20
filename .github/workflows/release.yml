@@ -98,23 +98,20 @@ jobs:
         asset_name: ${{ env.ARCHIVE_NAME }}
         asset_content_type: application/tgz
 
-  # The GPU build delay-loads the Vulkan loader, so it also starts (and trains on the CPU) without one
+  # One build, with GPU training (--gpu). It delay-loads the Vulkan loader, so it also starts (and trains on the CPU)
+  # without one, which makes a separate CPU-only build unnecessary.
   build-windows:
-    name: Build Windows${{ matrix.gpu && ' GPU' || '' }}
+    name: Build Windows
     needs: create_release
     runs-on: windows-latest
-    strategy:
-      matrix:
-        gpu: [false, true]
     env:
-      ARCHIVE_NAME: nam-cpu-trainer-win-x64v3${{ matrix.gpu && '-gpu' || '' }}.zip
+      ARCHIVE_NAME: nam-cpu-trainer-win-x64v3.zip
     steps:
     - uses: actions/checkout@v3.3.0
       with:
         submodules: recursive
 
-    - if: matrix.gpu
-      name: Install Vulkan SDK
+    - name: Install Vulkan SDK
       shell: pwsh
       run: |
         $installer = "$env:RUNNER_TEMP\vulkansdk.exe"
@@ -125,7 +122,7 @@ jobs:
     - name: Build
       working-directory: ${{github.workspace}}/build
       run: |
-        cmake.exe -G "Visual Studio 18 2026" -A x64  -T ClangCL -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=${{ matrix.gpu && 'ON' || 'OFF' }} ..
+        cmake.exe -G "Visual Studio 18 2026" -A x64  -T ClangCL -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=ON ..
         cmake --build . --config=release -j4
 
     - name: Setup .NET

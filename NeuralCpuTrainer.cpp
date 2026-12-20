@@ -581,11 +581,11 @@ int main(int argc, char* argv[])
 
 	program.add_argument("--gpu")
 		.flag()
-		.help(WrapHelp("Train on the GPU (Vulkan), in the \"-gpu\" builds, or stop with an error if that isn't possible. Validation still runs on the CPU threads. Not with --ir yet. Without --gpu or --cpu, the \"-gpu\" builds train on a discrete GPU if there is one, and otherwise on the CPU"));
+		.help(WrapHelp("Train on the GPU (Vulkan), in GPU builds, or stop with an error if that isn't possible. Validation still runs on the CPU threads. Not with --ir yet. Without --gpu or --cpu, GPU builds train on a discrete GPU if there is one, and otherwise on the CPU"));
 
 	program.add_argument("--cpu")
 		.flag()
-		.help(WrapHelp("Train on the CPU, even in the \"-gpu\" builds"));
+		.help(WrapHelp("Train on the CPU, even in GPU builds"));
 
 	program.add_argument("--stop-file")
 		.nargs(1)

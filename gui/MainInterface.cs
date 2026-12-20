@@ -254,7 +254,7 @@ namespace NamTrainerGui
                 DesiredWidth = 120
             };
 
-            // Auto: a discrete GPU in the trainer's "-gpu" builds if there is one, otherwise the CPU
+            // Auto: a discrete GPU in the trainer's GPU builds if there is one, otherwise the CPU
             List<(string, string)> trainOnChoices = new() { ("Auto", "auto"), ("GPU", "gpu"), ("CPU", "cpu") };
 
             int trainOnSelected = trainOnChoices.FindIndex(c => c.Item2 == options.TrainOn);
