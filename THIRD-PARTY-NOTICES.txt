@@ -5,7 +5,8 @@ https://github.com/mikeoliphant/nam-cpu-trainer.
 
 This file covers the third-party code built into the release binaries. NeuralAudio is built without NAM Core and
 RTNeural (BUILD_NAMCORE and BUILD_RTNEURAL off), so neither is included, though NeuralAudio's own models are based on
-NAM Core's (see below). The Vulkan headers are built into the GPU builds only; the Vulkan loader is not included.
+NAM Core's (see below). The Vulkan headers are built into the Windows and Linux builds (not macOS); the Vulkan loader is
+not included.
 
 The GUI (NamTrainerGui, in the gui folder of the Windows and Linux releases) is self-contained: its own third-party
 licenses (UILayout and the packages it uses, and the .NET runtime) are in gui/licenses.
@@ -331,7 +332,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ===============================================================================
-Vulkan headers (GPU builds only)
+Vulkan headers (Windows and Linux builds only)
 https://github.com/KhronosGroup/Vulkan-Headers
 ===============================================================================
 

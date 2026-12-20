@@ -1,8 +1,8 @@
 nam-cpu-trainer
 ===============
 
-A single-executable trainer for Neural Amp Modeler (NAM) A2 models. It trains on the CPU, and the GPU builds (Windows,
-and the Linux "-gpu" download) also train on the GPU.
+A single-executable trainer for Neural Amp Modeler (NAM) A2 models. It trains on the CPU, and the Windows and Linux
+builds also train on the GPU.
 
 Source, documentation and releases: https://github.com/mikeoliphant/nam-cpu-trainer
 
@@ -58,17 +58,15 @@ libraries in the gui folder, so keep the three together. It needs nothing else i
 runtime).
 
 
-GPU builds
-----------
+GPU training
+------------
 
-The GPU builds (Windows, and the Linux "-gpu" build) train on the GPU by default, when there's a discrete GPU (a
-graphics card) whose driver supports Vulkan 1.2 (current AMD, NVIDIA and Intel drivers do). Otherwise they say why and
-train on the CPU. Integrated GPUs are only used with --gpu, since they train no faster than the CPU. --cpu always trains
-on the CPU.
+The Windows and Linux builds train on the GPU by default, when there's a discrete GPU (a graphics card) whose driver
+supports Vulkan 1.2 (current AMD, NVIDIA and Intel drivers do). Otherwise they say why and train on the CPU. Integrated
+GPUs are only used with --gpu, since they train no faster than the CPU. --cpu always trains on the CPU.
 
-  - Windows: the build also runs without Vulkan, and then trains on the CPU.
-  - Linux: the GPU build needs the Vulkan loader (libvulkan.so.1, from your distribution's libvulkan1 or vulkan-loader
-    package) to start at all. Use the non-GPU build if you don't have it.
+They also run without Vulkan installed (no GPU driver, or on Linux no Vulkan loader, libvulkan.so.1), and then train on
+the CPU. The Mac build trains on the CPU only.
 
 
 Requirements

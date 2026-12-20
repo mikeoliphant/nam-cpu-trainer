@@ -32,23 +32,20 @@ jobs:
           tag_name: ${{github.ref}}
           release_name: Release ${{github.ref}}
 
-  # Each with and without GPU training (--gpu). The GPU build needs the Vulkan loader (libvulkan.so.1) to start.
+  # One build, with GPU training (--gpu). It opens the Vulkan loader (libvulkan.so.1) at run time rather than linking
+  # it, so it also starts (and trains on the CPU) without one, which makes a separate CPU-only build unnecessary.
   build-linux-x64:
-    name: Build Linux x64${{ matrix.gpu && ' GPU' || '' }}
+    name: Build Linux x64
     needs: create_release
     runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        gpu: [false, true]
     env:
-      ARCHIVE_NAME: nam-cpu-trainer-linux-x64v3${{ matrix.gpu && '-gpu' || '' }}.tgz
+      ARCHIVE_NAME: nam-cpu-trainer-linux-x64v3.tgz
     steps:
     - uses: actions/checkout@v3.3.0
       with:
         submodules: recursive
 
-    - if: matrix.gpu
-      name: Install Vulkan headers, loader and glslc
+    - name: Install Vulkan headers, loader and glslc
       run: |
         sudo apt-get update
         sudo apt-get install -y libvulkan-dev glslc
@@ -70,7 +67,7 @@ jobs:
         CXX: clang++
         CXXFLAGS: "-static-libstdc++ -static-libgcc"
       run: |
-        cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=${{ matrix.gpu && 'ON' || 'OFF' }}
+        cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DTARGET_ARCH=x86-64-v3 -DCPUGRAD_GPU=ON
         cmake --build . --config $BUILD_TYPE -j4
 
     # The GUI (self-contained, so it doesn't need .NET installed) as a single file next to the trainer, which it finds

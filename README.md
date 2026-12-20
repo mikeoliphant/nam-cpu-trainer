@@ -9,7 +9,7 @@ It trains on the CPU or GPU using a high-performance, highly portable training i
 Pre-built binaries for Windows x64, Linux x64 and Mac Arm64 can be downloaded from the [Releases](https://github.com/mikeoliphant/nam-cpu-trainer/releases) section. Note that the x64 binaries require a *reasonably* modern
 CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (not intel) Macs and will likely require some fiddling to let Apple's security let you run it.
 
-The Windows download trains on the GPU when there is one (see [GPU training](#gpu-training)), and runs fine on machines without Vulkan, training on the CPU. Linux has two downloads: the standard one, and one with "-gpu" in its name that trains on the GPU. The Linux GPU build needs the Vulkan loader (`libvulkan.so.1`) installed to start at all, so use the standard build if you don't have it.
+The Windows and Linux downloads train on the GPU when there is one (see [GPU training](#gpu-training)), and run fine on machines without Vulkan, training on the CPU. The Mac download trains on the CPU.
 
 Every download also includes `nam-eval`, which scores a trained model against its capture (see [Evaluating models](#evaluating-models)).
 
@@ -142,7 +142,7 @@ When there's no console to press Ctrl-C in (for example, a run started in the ba
 
 ### GPU training
 
-The GPU builds (Windows, and the Linux "-gpu" download) train on the GPU by default, when there's a discrete GPU (a graphics card) whose driver supports Vulkan 1.2, which current AMD, NVIDIA and Intel drivers do. Otherwise they say why, and train on the CPU. Integrated GPUs aren't used by default: they share the CPU's memory bandwidth, so they train no faster than the CPU. Runs with `--ir` train on the CPU, since the GPU doesn't support it yet. Where the training runs (the GPU's name, or the number of CPU threads) is printed at the start of training.
+The Windows and Linux builds train on the GPU by default, when there's a discrete GPU (a graphics card) whose driver supports Vulkan 1.2, which current AMD, NVIDIA and Intel drivers do. Otherwise they say why, and train on the CPU. Integrated GPUs aren't used by default: they share the CPU's memory bandwidth, so they train no faster than the CPU. Runs with `--ir` train on the CPU, since the GPU doesn't support it yet. Where the training runs (the GPU's name, or the number of CPU threads) is printed at the start of training.
 
 To choose, give `--gpu` or `--cpu`:
 
