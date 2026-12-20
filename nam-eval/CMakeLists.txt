@@ -8,6 +8,9 @@ set(SOURCES
 
 add_executable(nam-eval ${SOURCES})
 
+# Released with the trainer, so it has the trainer's version
+target_compile_definitions(nam-eval PRIVATE NCT_VERSION_STRING="${PROJECT_VERSION}")
+
 target_include_directories(nam-eval PUBLIC ../deps/cpugrad/cpugrad)
 target_include_directories(nam-eval SYSTEM PRIVATE ../deps/cpugrad/NeuralAudio/NeuralAudio)
 target_include_directories(nam-eval PRIVATE ../nam-train)

@@ -26,6 +26,29 @@ Some common options (run "nam-cpu-trainer --help" for all of them):
     --cpu                   Train on the CPU, even in the "-gpu" builds
 
 
+Evaluating a model
+------------------
+
+nam-eval scores a model against a capture, using the same input and output files:
+
+    nam-eval --nam <model.nam> --input <input.wav> --output <output.wav>
+
+It plays the input through the model and compares the result with the output over the validation section (by default
+the last 9 seconds, as in training), printing the MSE, ESR and MR-STFT (lower is better). It also prints the model's
+zippering: how unevenly slowly fading notes die away, in dB (lower is smoother). For example:
+
+    Validation section: 181 s to 190 s (9 s)
+    Packed model, quality setting: 1
+    Delay samples: 1
+    MSE: 0.00000309
+    ESR: 0.00015633
+    MR-STFT: 0.08203074
+    Zippering: -69.1 dB (110 Hz: -66.3, 220 Hz: -69.1, 440 Hz: -72.1)
+
+--render <file.wav> writes the model's output over the whole input, to listen to. If you trained with
+--train-section or --validation-section, give nam-eval the same ones. Run "nam-eval --help" for all the options.
+
+
 GUI
 ---
 

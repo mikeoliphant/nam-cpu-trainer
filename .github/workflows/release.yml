@@ -84,8 +84,8 @@ jobs:
     # Extracts to a nam-cpu-trainer folder
     - name: Add Archive
       run: |
-        cp build/nam-cpu-trainer LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
-        chmod +x stage/nam-cpu-trainer/nam-cpu-trainer stage/nam-cpu-trainer/NamTrainerGui
+        cp build/nam-cpu-trainer build/nam-eval/nam-eval LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
+        chmod +x stage/nam-cpu-trainer/nam-cpu-trainer stage/nam-cpu-trainer/nam-eval stage/nam-cpu-trainer/NamTrainerGui
         tar -czf ${{ env.ARCHIVE_NAME }} --owner=0 --group=0 -C stage nam-cpu-trainer
       
     - name: Upload Plugin Asset
@@ -144,7 +144,7 @@ jobs:
 
     - name: Add Archive
       run: |
-        Copy-Item ${{github.workspace}}\build\Release\nam-cpu-trainer.exe, ${{github.workspace}}\LICENSE, ${{github.workspace}}\THIRD-PARTY-NOTICES.txt, ${{github.workspace}}\dist\README.txt -Destination stage
+        Copy-Item ${{github.workspace}}\build\Release\nam-cpu-trainer.exe, ${{github.workspace}}\build\nam-eval\Release\nam-eval.exe, ${{github.workspace}}\LICENSE, ${{github.workspace}}\THIRD-PARTY-NOTICES.txt, ${{github.workspace}}\dist\README.txt -Destination stage
         Compress-Archive -Path stage\* -Destination ${{ env.ARCHIVE_NAME }}
       
     - name: Upload Plugin Asset
@@ -177,8 +177,9 @@ jobs:
     - name: Add Archive
       run: |
         mkdir -p stage/nam-cpu-trainer
-        cp build/nam-cpu-trainer LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
+        cp build/nam-cpu-trainer build/nam-eval/nam-eval LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
         codesign --force --sign - stage/nam-cpu-trainer/nam-cpu-trainer
+        codesign --force --sign - stage/nam-cpu-trainer/nam-eval
         tar -czf ${{ env.ARCHIVE_NAME }} -C stage nam-cpu-trainer
       
     - name: Upload Plugin Asset

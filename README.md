@@ -11,6 +11,8 @@ CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (no
 
 Windows and Linux each have two downloads: the standard one, and one with "-gpu" in its name that trains on the GPU when there is one (see [GPU training](#gpu-training)). The Windows GPU build runs fine on machines without Vulkan, training on the CPU. The Linux GPU build needs the Vulkan loader (`libvulkan.so.1`) installed to start at all, so use the standard build if you don't have it.
 
+Every download also includes `nam-eval`, which scores a trained model against its capture (see [Evaluating models](#evaluating-models)).
+
 ## Performance
 
 Performance optimization is a constant work in progress, but it is already *much* better than trying to run the standard python trainer on CPU.
@@ -184,6 +186,28 @@ The log-magnitude part can be given a soft floor with `floor`: errors in frequen
 Names and keys are case-insensitive. The full loss, with all defaults filled in, is printed at the start of training.
 
 Whatever the training loss, the best epoch is always chosen by validation ESR.
+
+### Evaluating models
+
+`nam-eval` scores a model against a capture, using the same input and output files as training:
+
+```
+nam-eval --nam model.nam --input input.wav --output output.wav
+```
+
+It plays the input through the model and compares the result with the output over the validation section, printing the MSE, ESR and MR-STFT, and the model's [zippering](#zippering):
+
+```
+Validation section: 181 s to 190 s (9 s)
+Packed model, quality setting: 1
+Delay samples: 1
+MSE: 0.00000309
+ESR: 0.00015633
+MR-STFT: 0.08203074
+Zippering: -69.1 dB (110 Hz: -66.3, 220 Hz: -69.1, 440 Hz: -72.1)
+```
+
+Validation ESR moves around from epoch to epoch during training, so this gives a steadier number for comparing models. `--quality` picks the model to evaluate from a packed model (1, the default, is the largest), and `--render <file.wav>` writes the model's output over the whole input. A model trained with `--train-section` or `--validation-section` should be evaluated with the same ones (see [Training and validation sections](#training-and-validation-sections)).
 
 ### Zippering
 

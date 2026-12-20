@@ -208,7 +208,7 @@ static std::unique_ptr<NeuralAudio::NeuralModel> LoadModel(const std::filesystem
 
 int main(int argc, char* argv[])
 {
-	argparse::ArgumentParser program("nam-eval", "0.0.1");
+	argparse::ArgumentParser program("nam-eval", NCT_VERSION_STRING);
 
 	program.add_argument("-n", "--nam")
 		.nargs(1)
