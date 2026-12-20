@@ -51,6 +51,7 @@ namespace NamTrainerGui
         Stopwatch runTime = new();
 
         TextButton trainButton;
+        TextButton benchmarkButton;
         TextBlock statusText;
 
         // Written by the process's output threads, taken by the UI thread in HandleInput
@@ -59,6 +60,7 @@ namespace NamTrainerGui
         Process trainerProcess;
         string stopFilePath;
         string modelPath;
+        bool benchmarking;	// the running trainer is a --benchmark run (no files, no model written)
         volatile bool trainerExited;
         bool stopRequested;
 
@@ -375,6 +377,13 @@ namespace NamTrainerGui
             };
             buttonStack.Children.Add(trainButton);
 
+            // Times training on a generated signal (the trainer's --benchmark), with the model and "Train on" settings
+            benchmarkButton = new TextButton("Benchmark")
+            {
+                ClickAction = BenchmarkOrStop
+            };
+            buttonStack.Children.Add(benchmarkButton);
+
             statusText = new TextBlock("")
             {
                 VerticalAlignment = EVerticalAlignment.Center
@@ -489,10 +498,26 @@ namespace NamTrainerGui
                 return;
             }
 
-            StartTraining();
+            StartTraining(benchmark: false);
         }
 
-        void StartTraining()
+        void BenchmarkOrStop()
+        {
+            if (trainerProcess != null)
+            {
+                StopTraining();
+
+                return;
+            }
+
+            StartTraining(benchmark: true);
+        }
+
+        /// <summary>
+        /// Starts the trainer: training on the input and output files, or (benchmark) timing training on a generated
+        /// signal, which needs no files and writes no model.
+        /// </summary>
+        void StartTraining(bool benchmark)
         {
             ReadPaths();
 
@@ -503,7 +528,7 @@ namespace NamTrainerGui
                 return;
             }
 
-            if (!File.Exists(options.InputPath) || !File.Exists(options.OutputPath))
+            if (!benchmark && (!File.Exists(options.InputPath) || !File.Exists(options.OutputPath)))
             {
                 Layout.Current.ShowContinuePopup("Please select the input and output files.");
 
@@ -515,7 +540,7 @@ namespace NamTrainerGui
 
             // The trainer refuses to start if the stop file is already there
             stopFilePath = Path.Combine(Path.GetTempPath(), "nam-trainer-gui-stop-" + Guid.NewGuid().ToString("N"));
-            modelPath = Path.ChangeExtension(options.OutputPath, ".nam");
+            modelPath = benchmark ? null : Path.ChangeExtension(options.OutputPath, ".nam");
 
             ProcessStartInfo startInfo = new ProcessStartInfo(options.TrainerPath)
             {
@@ -525,13 +550,20 @@ namespace NamTrainerGui
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = FolderOf(options.OutputPath)
+                WorkingDirectory = FolderOf(benchmark ? options.TrainerPath : options.OutputPath)
             };
 
-            startInfo.ArgumentList.Add("--input");
-            startInfo.ArgumentList.Add(options.InputPath);
-            startInfo.ArgumentList.Add("--output");
-            startInfo.ArgumentList.Add(options.OutputPath);
+            if (benchmark)
+            {
+                startInfo.ArgumentList.Add("--benchmark");
+            }
+            else
+            {
+                startInfo.ArgumentList.Add("--input");
+                startInfo.ArgumentList.Add(options.InputPath);
+                startInfo.ArgumentList.Add("--output");
+                startInfo.ArgumentList.Add(options.OutputPath);
+            }
             startInfo.ArgumentList.Add("--channels");
             startInfo.ArgumentList.Add(options.Channels);
             startInfo.ArgumentList.Add("--epochs");
@@ -586,12 +618,18 @@ namespace NamTrainerGui
             process.BeginErrorReadLine();
 
             trainerProcess = process;
+            benchmarking = benchmark;
 
             runTime.Restart();
 
-            trainButton.Text = "Stop";
+            // The button that started it stops it, and the other is hidden until it's done
+            TextButton runButton = benchmark ? benchmarkButton : trainButton;
+            TextButton otherButton = benchmark ? trainButton : benchmarkButton;
 
-            SetStatus("Training...");
+            runButton.Text = "Stop";
+            otherButton.Visible = false;
+
+            SetStatus(benchmark ? "Benchmarking..." : "Training...");
         }
 
         void StopTraining()
@@ -804,7 +842,13 @@ namespace NamTrainerGui
             summary.Finish(exitCode == 0, stopRequested);
             summaryChanged = true;
 
-            if (exitCode == 0)
+            if ((exitCode == 0) && benchmarking)
+            {
+                AddLogLine("Finished (benchmark: no model written)");
+
+                SetStatus(stopRequested ? "Benchmark stopped" : "Benchmark finished");
+            }
+            else if (exitCode == 0)
             {
                 AddLogLine("Finished. Model: " + modelPath);
 
@@ -818,6 +862,10 @@ namespace NamTrainerGui
             }
 
             trainButton.Text = "Train";
+            benchmarkButton.Text = "Benchmark";
+
+            trainButton.Visible = true;
+            benchmarkButton.Visible = true;
 
             UpdateContentLayout();
 

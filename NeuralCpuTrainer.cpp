@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <variant>
+#include <chrono>
 
 #include "NeuralModel.h"
 #include "argparse.hpp"
@@ -105,6 +106,52 @@ struct DataSections
 	CaptureSection Validation;
 };
 
+// What to train on: a capture's input and output files, or (for --benchmark) a generated signal
+struct CaptureSource
+{
+	std::filesystem::path Input;
+	std::filesystem::path Target;
+	bool Benchmark = false;
+};
+
+// --benchmark's signal: as long as NAM's standard input file, so the training and validation sections (and so the time
+// an epoch takes) are the same as a standard capture's. Filtered noise whose level changes every second, the same
+// every run. The target is the input: the model learns the identity. This only measures speed: what's learned doesn't
+// matter, and the time a step takes doesn't depend on the audio.
+static std::vector<float> BenchmarkSignal()
+{
+	std::vector<float> signal(NamStandardInputFrames);
+
+	std::mt19937 rand(123);
+	std::normal_distribution<float> noise(0, 1);
+	std::uniform_real_distribution<float> level(0.01f, 0.5f);
+
+	float filtered = 0;
+	float gain = 0;
+
+	for (size_t i = 0; i < signal.size(); i++)
+	{
+		if (i % NamSampleRate == 0)
+			gain = level(rand);
+
+		filtered = (0.8f * filtered) + (0.2f * noise(rand));
+
+		signal[i] = gain * filtered;
+	}
+
+	return signal;
+}
+
+static NamCapture LoadCapture(const CaptureSource& source, const DataSections& sections)
+{
+	if (!source.Benchmark)
+		return LoadNamCapture(source.Input, source.Target, sections.Train, sections.Validation);
+
+	std::vector<float> signal = BenchmarkSignal();
+
+	return MakeNamCapture(signal, signal, "the benchmark signal", sections.Train, sections.Validation);
+}
+
 // A section's place in the metadata: as given, and where that was in this capture
 static nlohmann::ordered_json SectionInfo(const std::string& text, size_t start, size_t frames)
 {
@@ -119,7 +166,7 @@ static nlohmann::ordered_json IRInfo(const IROptions& ir)
 // Trains one model and returns its .nam JSON, or nothing if training failed. Training starts from initSource's model if
 // given, otherwise from random weights.
 template <typename ModelTrainer>
-std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const DataSections& sections)
+std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource& source, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const DataSections& sections)
 {
 	using ModelType = typename std::remove_reference_t<decltype(trainer.GetModel())>::A2;
 
@@ -130,7 +177,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 
 	try
 	{
-		capture = LoadNamCapture(inWavePath, targetWavePath, sections.Train, sections.Validation);
+		capture = LoadCapture(source, sections);
 	}
 	catch (const std::exception& e)
 	{
@@ -208,7 +255,20 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 	trainer.SetMaxEpochs(maxEpochs);
 	trainer.SetLearningRate(learningRate);
 	trainer.SetLearningRateDecay(learningRateDecay);
-	trainer.SetEpochCallback(StopEpochCallback);
+	// The time each epoch ends, for --benchmark's summary
+	using Clock = std::chrono::steady_clock;
+
+	std::vector<Clock::time_point> epochEnds;
+
+	trainer.SetEpochCallback([&](size_t epoch, double loss)
+	{
+		epochEnds.push_back(Clock::now());
+
+		return StopEpochCallback(epoch, loss);
+	});
+
+	const Clock::time_point trainingStart = Clock::now();
+
 	try
 	{
 		trainer.TrainModel(capture.TrainInput(), capture.TrainTarget(), capture.TrainFrames, capture.ValidationInput(), capture.ValidationTarget(), capture.ValidationFrames);
@@ -218,6 +278,31 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 		std::cerr << std::endl << "Can't train on the GPU: " << e.what() << std::endl;
 
 		return std::nullopt;
+	}
+
+	const Clock::time_point trainingEnd = Clock::now();
+
+	if (source.Benchmark && !epochEnds.empty())
+	{
+		// Each epoch's time includes its validation. The first also includes setting up (and, on the GPU, the check
+		// against the CPU), so the median is the typical epoch.
+		std::vector<double> epochSeconds;
+
+		Clock::time_point previous = trainingStart;
+
+		for (const Clock::time_point& end : epochEnds)
+		{
+			epochSeconds.push_back(std::chrono::duration<double>(end - previous).count());
+
+			previous = end;
+		}
+
+		std::sort(epochSeconds.begin(), epochSeconds.end());
+
+		const double totalSeconds = std::chrono::duration<double>(trainingEnd - trainingStart).count();
+
+		std::cout << std::endl << std::format("Benchmark: {} channels, {} epochs in {:.1f} s ({:.3f} s per epoch, median)", numChannels, epochSeconds.size(), totalSeconds,
+			epochSeconds[epochSeconds.size() / 2]) << std::endl;
 	}
 
 	auto weights = trainer.GetBestWeights();
@@ -282,12 +367,11 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const std::filesyste
 }
 
 // Keeps the compiler happy
-std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const std::filesystem::path inWavePath, const std::filesystem::path targetWavePath, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const DataSections& sections)
+std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const CaptureSource& source, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const DataSections& sections)
 {
 	(void)trainer;
 	(void)sections;
-	(void)inWavePath;
-	(void)targetWavePath;
+	(void)source;
 	(void)maxEpochs;
 	(void)learningRate;
 	(void)learningRateDecay;
@@ -590,15 +674,13 @@ int main(int argc, char* argv[])
 
 	program.add_argument("-i", "--input")
 		.nargs(1)
-		.required()
 		.metavar("<input.wav>")
-		.help(WrapHelp("Input .wav file used for the capture", "[required]"));
+		.help(WrapHelp("Input .wav file used for the capture (required, except with --benchmark)"));
 
 	program.add_argument("-o", "--output")
 		.nargs(1)
-		.required()
 		.metavar("<output.wav>")
-		.help(WrapHelp("Output (captured) .wav file", "[required]"));
+		.help(WrapHelp("Output (captured) .wav file (required, except with --benchmark)"));
 
 	program.add_argument("--config")
 		.nargs(1)
@@ -703,6 +785,10 @@ int main(int argc, char* argv[])
 		.flag()
 		.help(WrapHelp("Check the GPU against the CPU on made-up audio (no other options needed), print the results and timings, and exit. The exit code is 0 if the GPU matches the CPU"));
 
+	program.add_argument("--benchmark")
+		.flag()
+		.help(WrapHelp("Train on a generated signal instead of a capture (without -i and -o), and write no model: for comparing training speed between computers, the GPU and the CPU, or versions. The signal is as long as NAM's standard input file, so epochs take as long as with a standard capture, and the model learns to copy it. It trains for 100 epochs unless --epochs is given, and the other options work as for training. Prints each model size's time"));
+
 	program.add_argument("--stop-file")
 		.nargs(1)
 		.metavar("<path>")
@@ -749,11 +835,32 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	std::filesystem::path inputPath = program.get("--input");
-	std::filesystem::path capturePath = program.get("--output");
+	// The capture's files, or (--benchmark) none
+	CaptureSource source;
+	source.Benchmark = program.get<bool>("--benchmark");
 
-	std::filesystem::path outputNAMPath = capturePath;
-	outputNAMPath.replace_extension(".nam");
+	const bool hasInput = program.is_used("--input");
+	const bool hasOutput = program.is_used("--output");
+
+	if (source.Benchmark ? (hasInput || hasOutput) : !(hasInput && hasOutput))
+	{
+		std::cerr << std::endl << "Commandline parse error: " << (source.Benchmark ? "--benchmark trains on a generated signal: leave out -i and -o" :
+			"-i (--input) and -o (--output) are required") << std::endl << std::endl;
+		std::cerr << program;
+
+		return 1;
+	}
+
+	std::filesystem::path outputNAMPath;
+
+	if (!source.Benchmark)
+	{
+		source.Input = program.get("--input");
+		source.Target = program.get("--output");
+
+		outputNAMPath = source.Target;
+		outputNAMPath.replace_extension(".nam");
+	}
 
 	std::cout << std::endl << "nam-cpu-trainer v" << NCT_VERSION_STRING << std::endl;
 	std::cout << "Copyright 2026 Mike Oliphant (https://github.com/mikeoliphant/nam-cpu-trainer)" << std::endl << std::endl;
@@ -867,6 +974,11 @@ int main(int argc, char* argv[])
 		trainOn = TrainOn::Cpu;
 
 	size_t maxEpochs = (size_t)OptionValue<int>(program, "--epochs", config.Epochs);
+
+	// A benchmark is 100 epochs, unless --epochs (or the config file) says otherwise: training's default of 1000 is far
+	// more than comparing speeds needs
+	if (source.Benchmark && !program.is_used("--epochs") && !config.Epochs)
+		maxEpochs = 100;
 
 	const float learningRate = OptionValue<float>(program, "--lr", config.LearningRate);
 
@@ -1101,7 +1213,7 @@ int main(int argc, char* argv[])
 
 		std::visit([&](auto& modelTrainer)
 		{
-			model = TrainNAM(modelTrainer, inputPath, capturePath, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr, ir, sections);
+			model = TrainNAM(modelTrainer, source, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr, ir, sections);
 
 			// A GPU that failed its check against the CPU isn't tried again for the remaining sizes
 			if constexpr (!std::is_same_v<std::decay_t<decltype(modelTrainer)>, std::nullptr_t>)
@@ -1119,6 +1231,13 @@ int main(int argc, char* argv[])
 
 		if (StopRequested())
 			break;	// stopped with ctrl-c: skip any remaining sizes
+	}
+
+	if (source.Benchmark)
+	{
+		std::cout << std::endl << "Benchmark finished (no model written)" << std::endl;
+
+		return 0;
 	}
 
 	// Two or more trained models are packed. A single one (including when a packed run was stopped during its first

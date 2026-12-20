@@ -25,6 +25,8 @@ Some common options (run "nam-cpu-trainer --help" for all of them):
     --gpu                   Train on the GPU (in GPU builds), or stop with an error if there's no usable one
     --cpu                   Train on the CPU, even in GPU builds
     --gpu-check             Check the GPU against the CPU on made-up audio (no other options needed), and exit
+    --benchmark             Time training on a generated signal (100 epochs, without --input or --output), writing no
+                            model: for comparing speed between computers, GPU and CPU, or versions
 
 
 Evaluating a model
@@ -57,6 +59,9 @@ The Windows and Linux releases also have a GUI for the trainer: run NamTrainerGu
 It runs nam-cpu-trainer for you and shows the training's progress. It uses the nam-cpu-trainer next to it and the
 libraries in the gui folder, so keep the three together. It needs nothing else installed (it includes the .NET
 runtime).
+
+Its Benchmark button times training on a generated signal (nam-cpu-trainer's --benchmark) with the chosen model size,
+epochs and "Train on" setting, without needing capture files, and writes no model.
 
 
 GPU training

@@ -24,6 +24,9 @@ namespace namtrain
 	constexpr size_t NamTrainStartFrames = NamSampleRate * 13;
 	constexpr size_t NamValidationFrames = NamSampleRate * 9;
 
+	// The length of NAM's standard (v3) input file: 190 s
+	constexpr size_t NamStandardInputFrames = 9'120'000;
+
 	// A section of a capture, as "start:end" in seconds (like "13:", "-9:" or "0:9.5"). Either side can be left out. A
 	// negative offset counts back from the end of the capture. A section with no start starts at the start of the
 	// capture, or at the end of the other section if that comes before it. One with no end ends at the end of the
@@ -208,20 +211,21 @@ namespace namtrain
 		float* ValidationTarget() { return Target.data() + ValidationStart; }
 	};
 
-	// Reads a capture's input and target (mono, 48 kHz), splits it into the given training and validation sections and
-	// normalizes the target (the input is left alone). The input may be longer than the target: the target's length is
-	// used. Throws std::runtime_error with a readable message.
-	inline NamCapture LoadNamCapture(const std::filesystem::path& inputPath, const std::filesystem::path& targetPath, const CaptureSection& trainSection, const CaptureSection& validationSection)
+	// A capture from its input and target (mono, 48 kHz), split into the given training and validation sections, with
+	// the target normalized (the input is left alone). The input may be longer than the target: the target's length is
+	// used. targetName is the target's name in messages. Throws std::runtime_error with a readable message.
+	inline NamCapture MakeNamCapture(std::vector<float> input, std::vector<float> target, const std::string& targetName, const CaptureSection& trainSection,
+		const CaptureSection& validationSection)
 	{
 		NamCapture capture;
 
-		capture.Input = LoadMonoAudio(inputPath);
-		capture.Target = LoadMonoAudio(targetPath);
+		capture.Input = std::move(input);
+		capture.Target = std::move(target);
 
 		const size_t numFrames = capture.Target.size();
 
 		if (capture.Input.size() < numFrames)
-			throw std::runtime_error(std::format("{} ({} samples) is shorter than {} ({} samples)", PathToUtf8(inputPath), capture.Input.size(), PathToUtf8(targetPath), numFrames));
+			throw std::runtime_error(std::format("The input ({} samples) is shorter than {} ({} samples)", capture.Input.size(), targetName, numFrames));
 
 		CaptureRegions regions;
 
@@ -231,7 +235,7 @@ namespace namtrain
 		}
 		catch (const std::runtime_error& e)
 		{
-			throw std::runtime_error(std::format("{} ({} s): {}", PathToUtf8(targetPath), FormatSeconds((double)numFrames / NamSampleRate), e.what()));
+			throw std::runtime_error(std::format("{} ({} s): {}", targetName, FormatSeconds((double)numFrames / NamSampleRate), e.what()));
 		}
 
 		capture.TrainStart = regions.TrainStart;
@@ -261,6 +265,18 @@ namespace namtrain
 		}
 
 		return capture;
+	}
+
+	// Reads a capture's input and target files: see MakeNamCapture()
+	inline NamCapture LoadNamCapture(const std::filesystem::path& inputPath, const std::filesystem::path& targetPath, const CaptureSection& trainSection, const CaptureSection& validationSection)
+	{
+		std::vector<float> input = LoadMonoAudio(inputPath);
+		std::vector<float> target = LoadMonoAudio(targetPath);
+
+		if (input.size() < target.size())
+			throw std::runtime_error(std::format("{} ({} samples) is shorter than {} ({} samples)", PathToUtf8(inputPath), input.size(), PathToUtf8(targetPath), target.size()));
+
+		return MakeNamCapture(std::move(input), std::move(target), PathToUtf8(targetPath), trainSection, validationSection);
 	}
 
 	// NAM's standard layout (NamTrainSection and NamValidationSection)

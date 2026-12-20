@@ -31,20 +31,22 @@ Performance depends highly on the following factors:
 ## Usage
 
 ```
-Usage: nam-cpu-trainer [--help] [--version] --input <input.wav> --output <output.wav>
+Usage: nam-cpu-trainer [--help] [--version] [--input <input.wav>] [--output <output.wav>]
                        [--config <config.json>] [--channels <channels>] [--threads <numThreads>]
                        [--epochs <maxEpochs>] [--train-section <start:end>]
                        [--validation-section <start:end>] [--rand <randomSeed>]
                        [--input-noise <dBFS>] [--loss <lossSpec>] [--lr <learningRate>]
                        [--lr-decay <decay>] [--init <model.nam>] [--activation <name>]
                        [--ir <taps>] [--ir-lr-scale <scale>] [--gpu] [--cpu] [--gpu-check]
-                       [--stop-file <path>] [--metadata <key=value>]...
+                       [--benchmark] [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                        shows help message and exits
   -v, --version                     prints version information and exits
-  -i, --input <input.wav>           Input .wav file used for the capture [required]
-  -o, --output <output.wav>         Output (captured) .wav file [required]
+  -i, --input <input.wav>           Input .wav file used for the capture (required, except with
+                                    --benchmark)
+  -o, --output <output.wav>         Output (captured) .wav file (required, except with
+                                    --benchmark)
   --config <config.json>            Read option values from this JSON file. Options given on the
                                     command line override it. It's laid out like the
                                     "nam_cpu_trainer" section of a trained model's metadata (see
@@ -111,6 +113,14 @@ Optional arguments:
   --gpu-check                       Check the GPU against the CPU on made-up audio (no other
                                     options needed), print the results and timings, and exit. The
                                     exit code is 0 if the GPU matches the CPU
+  --benchmark                       Train on a generated signal instead of a capture (without -i
+                                    and -o), and write no model: for comparing training speed
+                                    between computers, the GPU and the CPU, or versions. The
+                                    signal is as long as NAM's standard input file, so epochs take
+                                    as long as with a standard capture, and the model learns to
+                                    copy it. It trains for 100 epochs unless --epochs is given,
+                                    and the other options work as for training. Prints each model
+                                    size's time
   --stop-file <path>                Stop training after the epoch in which this file appears, as
                                     with ctrl-c (keeping the best epoch so far, and writing the
                                     model). The file is removed when it's used, and must not exist
@@ -158,6 +168,8 @@ nam-cpu-trainer -i input.wav -o output.wav -e 100 --cpu
 Before training, the GPU is checked against the CPU: both compute one mini-batch's gradients, first with an MSE loss (which checks the model's GPU code), then with the training loss. A line says how far they differ: typically 1e-7 to 1e-5 with MSE, and up to about 5e-4 with the default loss (MR-STFT is sensitive to float rounding in quiet frequency bands). If they don't match (more than 1e-3 with MSE or 1e-2 with the loss), or the GPU fails, training says why and uses the CPU instead. With `--gpu`, it stops with an error.
 
 `nam-cpu-trainer --gpu-check` runs that check on its own, on made-up audio, for the 3 and 8 channel models, and shows how long a mini-batch takes on the GPU and on the CPU. It needs no other options, so it's a quick way to see whether a machine's GPU works, and what to send in a bug report if it doesn't.
+
+`nam-cpu-trainer --benchmark` trains on a generated signal instead of a capture, and writes no model, to compare training speed: between computers, GPU and CPU (with `--gpu` or `--cpu`), or versions. The signal is as long as NAM's standard input file, so an epoch takes as long as it would with a standard capture. It runs 100 epochs unless `--epochs` is given, and prints each model size's time; the other options (such as `-c`) work as for training.
 
 On a Mac, GPU training runs on [MoltenVK](https://github.com/KhronosGroup/MoltenVK), which translates Vulkan to Metal. The Mac download uses the `libMoltenVK.dylib` next to the trainer first, then an installed Vulkan loader or MoltenVK (from LunarG's Vulkan SDK or Homebrew). Setting `GPUGRAD_VULKAN_LIBRARY` to a library's path uses that one instead (on any system), for example another Vulkan driver. GPU training on Macs is new and hasn't yet been tried on Apple hardware, so the output of `--gpu-check` is very welcome, whatever it says.
 
