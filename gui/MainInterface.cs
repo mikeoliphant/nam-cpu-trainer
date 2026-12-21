@@ -16,6 +16,13 @@ namespace NamTrainerGui
     /// </summary>
     public class MainInterface : VerticalStack
     {
+        enum ERun
+        {
+            Train,
+            Benchmark,	// --benchmark: no files, no model written
+            Tune		// --tune: the same, and no epochs
+        }
+
         // The most characters a path box takes
         const int MaxPathLength = 1024;
 
@@ -56,6 +63,7 @@ namespace NamTrainerGui
 
         TextButton trainButton;
         TextButton benchmarkButton;
+        TextButton tuneButton;
         TextBlock statusText;
 
         // Written by the process's output threads, taken by the UI thread in HandleInput
@@ -64,7 +72,9 @@ namespace NamTrainerGui
         Process trainerProcess;
         string stopFilePath;
         string modelPath;
-        bool benchmarking;	// the running trainer is a --benchmark run (no files, no model written)
+        ERun currentRun;	// what the running trainer is doing
+        bool trainAfterTuning;
+        bool tuningOutOfDate;	// the trainer said it ignored the saved results
         volatile bool trainerExited;
         bool stopRequested;
 
@@ -415,16 +425,23 @@ namespace NamTrainerGui
 
             trainButton = new TextButton("Train")
             {
-                ClickAction = TrainOrStop
+                ClickAction = delegate { StartOrStop(ERun.Train); }
             };
             buttonStack.Children.Add(trainButton);
 
             // Times training on a generated signal (the trainer's --benchmark), with the model and "Train on" settings
             benchmarkButton = new TextButton("Benchmark")
             {
-                ClickAction = BenchmarkOrStop
+                ClickAction = delegate { StartOrStop(ERun.Benchmark); }
             };
             buttonStack.Children.Add(benchmarkButton);
+
+            // Times the CPU against the GPU (the trainer's --tune): "Train on" Auto then uses the faster
+            tuneButton = new TextButton("Tune")
+            {
+                ClickAction = delegate { StartOrStop(ERun.Tune); }
+            };
+            buttonStack.Children.Add(tuneButton);
 
             statusText = new TextBlock("")
             {
@@ -531,7 +548,7 @@ namespace NamTrainerGui
             return true;
         }
 
-        void TrainOrStop()
+        void StartOrStop(ERun run)
         {
             if (trainerProcess != null)
             {
@@ -540,26 +557,83 @@ namespace NamTrainerGui
                 return;
             }
 
-            StartTraining(benchmark: false);
+            trainAfterTuning = false;
+
+            StartTraining(run, suggestTuning: true);
         }
 
-        void BenchmarkOrStop()
+        // Only Auto chooses by the results
+        bool ShouldSuggestTuning()
         {
-            if (trainerProcess != null)
-            {
-                StopTraining();
+            return options.SuggestTuning && (options.TrainOn == "auto") && (tuningOutOfDate || !TuningResults.Cover(options.Channels));
+        }
 
-                return;
-            }
+        void ShowTunePopup()
+        {
+            VerticalStack textStack = new VerticalStack() { ChildSpacing = 4 };
 
-            StartTraining(benchmark: true);
+            textStack.Children.Add(new TextBlock("Run Tune first?"));
+            textStack.Children.Add(new TextBlock("It finds out whether the CPU or the GPU trains faster on this computer, for each model size."));
+            textStack.Children.Add(new TextBlock(tuningOutOfDate ? "The saved results are from before the GPU, its driver, or the trainer changed." : "There are no results for this model size yet."));
+            textStack.Children.Add(new TextBlock("It usually takes under a minute, but longer on a slow computer."));
+
+            InputDialog dialog = new InputDialog(textStack,
+                new DialogInput
+                {
+                    Text = "Tune, Then Train",
+                    Action = delegate
+                    {
+                        trainAfterTuning = true;
+
+                        StartTraining(ERun.Tune);
+                    },
+                    CloseOnInput = true,
+                    IsPrimary = true
+                },
+                new DialogInput
+                {
+                    Text = "Just Train",
+                    Action = delegate { StartTraining(ERun.Train); },
+                    CloseOnInput = true
+                },
+                new DialogInput
+                {
+                    Text = "Train, Don't Ask Again",
+                    Action = delegate
+                    {
+                        options.SuggestTuning = false;
+
+                        SaveOptions();
+
+                        StartTraining(ERun.Train);
+                    },
+                    CloseOnInput = true
+                },
+                new DialogInput
+                {
+                    Text = "Cancel",
+                    CloseOnInput = true,
+                    IsCancel = true
+                });
+
+            Layout.Current.ShowPopup(dialog, closeOnOutsideClick: false, dimBehind: true);
+        }
+
+        // Tune's model sizes: the usual ones, so reports can be compared, and the chosen one
+        string TuneChannels()
+        {
+            const string usual = "3,8,16";
+
+            bool isUsual = options.Channels.Contains(',') || Array.IndexOf(usual.Split(','), options.Channels) >= 0;
+
+            return isUsual ? usual : (usual + "," + options.Channels);
         }
 
         /// <summary>
-        /// Starts the trainer: training on the input and output files, or (benchmark) timing training on a generated
-        /// signal, which needs no files and writes no model.
+        /// Starts the trainer: training on the input and output files, or timing it (Benchmark and Tune), which needs no
+        /// files and writes no model. suggestTuning: before training, ask whether to tune first if there are no results.
         /// </summary>
-        void StartTraining(bool benchmark)
+        void StartTraining(ERun run, bool suggestTuning = false)
         {
             ReadPaths();
 
@@ -570,19 +644,26 @@ namespace NamTrainerGui
                 return;
             }
 
-            if (!benchmark && (!File.Exists(options.InputPath) || !File.Exists(options.OutputPath)))
+            if ((run == ERun.Train) && (!File.Exists(options.InputPath) || !File.Exists(options.OutputPath)))
             {
                 Layout.Current.ShowContinuePopup("Please select the input and output files.");
 
                 return;
             }
 
-            if (!ReadEpochs(showError: true))
+            if ((run != ERun.Tune) && !ReadEpochs(showError: true))
                 return;
+
+            if (suggestTuning && (run == ERun.Train) && ShouldSuggestTuning())
+            {
+                ShowTunePopup();
+
+                return;
+            }
 
             // The trainer refuses to start if the stop file is already there
             stopFilePath = Path.Combine(Path.GetTempPath(), "nam-trainer-gui-stop-" + Guid.NewGuid().ToString("N"));
-            modelPath = benchmark ? null : Path.ChangeExtension(options.OutputPath, ".nam");
+            modelPath = (run == ERun.Train) ? Path.ChangeExtension(options.OutputPath, ".nam") : null;
 
             ProcessStartInfo startInfo = new ProcessStartInfo(options.TrainerPath)
             {
@@ -592,10 +673,14 @@ namespace NamTrainerGui
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = FolderOf(benchmark ? options.TrainerPath : options.OutputPath)
+                WorkingDirectory = FolderOf((run == ERun.Train) ? options.OutputPath : options.TrainerPath)
             };
 
-            if (benchmark)
+            if (run == ERun.Tune)
+            {
+                startInfo.ArgumentList.Add("--tune");
+            }
+            else if (run == ERun.Benchmark)
             {
                 startInfo.ArgumentList.Add("--benchmark");
             }
@@ -617,17 +702,22 @@ namespace NamTrainerGui
             }
 
             startInfo.ArgumentList.Add("--channels");
-            startInfo.ArgumentList.Add(options.Channels);
-            startInfo.ArgumentList.Add("--epochs");
-            startInfo.ArgumentList.Add(options.Epochs.ToString());
+            startInfo.ArgumentList.Add((run == ERun.Tune) ? TuneChannels() : options.Channels);
 
-            if (options.TrainOn == "gpu")
-                startInfo.ArgumentList.Add("--gpu");
-            else if (options.TrainOn == "cpu")
-                startInfo.ArgumentList.Add("--cpu");
+            // Tune compares the CPU and the GPU, and has no epochs to stop after
+            if (run != ERun.Tune)
+            {
+                startInfo.ArgumentList.Add("--epochs");
+                startInfo.ArgumentList.Add(options.Epochs.ToString());
 
-            startInfo.ArgumentList.Add("--stop-file");
-            startInfo.ArgumentList.Add(stopFilePath);
+                if (options.TrainOn == "gpu")
+                    startInfo.ArgumentList.Add("--gpu");
+                else if (options.TrainOn == "cpu")
+                    startInfo.ArgumentList.Add("--cpu");
+
+                startInfo.ArgumentList.Add("--stop-file");
+                startInfo.ArgumentList.Add(stopFilePath);
+            }
 
             logLines.Clear();
             pendingLines.Clear();
@@ -676,18 +766,29 @@ namespace NamTrainerGui
             process.BeginErrorReadLine();
 
             trainerProcess = process;
-            benchmarking = benchmark;
+            currentRun = run;
 
             runTime.Restart();
 
-            // The button that started it stops it, and the other is hidden until it's done
-            TextButton runButton = benchmark ? benchmarkButton : trainButton;
-            TextButton otherButton = benchmark ? trainButton : benchmarkButton;
+            // The button that started it stops it, and the others are hidden until it's done
+            TextButton runButton = run switch
+            {
+                ERun.Benchmark => benchmarkButton,
+                ERun.Tune => tuneButton,
+                _ => trainButton
+            };
+
+            foreach (TextButton button in new[] { trainButton, benchmarkButton, tuneButton })
+                button.Visible = (button == runButton);
 
             runButton.Text = "Stop";
-            otherButton.Visible = false;
 
-            SetStatus(benchmark ? "Benchmarking..." : "Training...");
+            SetStatus(run switch
+            {
+                ERun.Benchmark => "Benchmarking...",
+                ERun.Tune => "Tuning... (best with nothing else running)",
+                _ => "Training..."
+            });
         }
 
         void StopTraining()
@@ -696,6 +797,16 @@ namespace NamTrainerGui
                 return;
 
             stopRequested = true;
+
+            // Tuning saves nothing until it's done, so it can just be ended
+            if (currentRun == ERun.Tune)
+            {
+                KillTraining();
+
+                SetStatus("Stopping...");
+
+                return;
+            }
 
             // The trainer stops after the current epoch, keeping the best one so far, and writes the model
             try
@@ -720,7 +831,8 @@ namespace NamTrainerGui
             // Keeps paths typed but not yet entered
             ReadPaths();
 
-            if (trainerProcess == null)
+            // Tuning has nothing to lose (closing ends it)
+            if ((trainerProcess == null) || (currentRun == ERun.Tune))
                 return true;
 
             if (!closePopupOpen)
@@ -824,6 +936,9 @@ namespace NamTrainerGui
         {
             AddLogLine(line);
 
+            if (line.StartsWith("Ignoring the saved --tune results"))
+                tuningOutOfDate = true;
+
             if (summary.ParseLine(line))
                 summaryChanged = true;
         }
@@ -900,7 +1015,11 @@ namespace NamTrainerGui
             summary.Finish(exitCode == 0, stopRequested);
             summaryChanged = true;
 
-            if ((exitCode == 0) && benchmarking)
+            if (currentRun == ERun.Tune)
+            {
+                TuningFinished(exitCode);
+            }
+            else if ((exitCode == 0) && (currentRun == ERun.Benchmark))
             {
                 AddLogLine("Finished (benchmark: no model written)");
 
@@ -921,14 +1040,54 @@ namespace NamTrainerGui
 
             trainButton.Text = "Train";
             benchmarkButton.Text = "Benchmark";
+            tuneButton.Text = "Tune";
 
             trainButton.Visible = true;
             benchmarkButton.Visible = true;
+            tuneButton.Visible = true;
 
             UpdateContentLayout();
 
             if (closeWhenFinished)
+            {
                 CloseWanted = true;
+
+                return;
+            }
+
+            // Tune, Then Train
+            if (trainAfterTuning && (currentRun == ERun.Tune))
+            {
+                trainAfterTuning = false;
+
+                if (exitCode == 0)
+                    StartTraining(ERun.Train);
+            }
+        }
+
+        void TuningFinished(int exitCode)
+        {
+            if (exitCode == 0)
+            {
+                tuningOutOfDate = false;
+
+                if (options.TrainOn is "gpu" or "cpu")
+                    AddLogLine("Set \"Train on\" to Auto to train with these results");
+
+                SetStatus("Tuning finished");
+            }
+            else if (stopRequested)
+            {
+                AddLogLine("Tuning stopped (nothing saved)");
+
+                SetStatus("Tuning stopped");
+            }
+            else
+            {
+                AddLogLine("The trainer exited with code " + exitCode);
+
+                SetStatus("Tuning failed (exit code " + exitCode + ")");
+            }
         }
     }
 }

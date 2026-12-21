@@ -19,14 +19,28 @@ Performance optimization is a constant work in progress, but it is already *much
 
 For example, my Ryzen 7 5700X CPU with 3200MHz RAM trains **A2 "lite"** models at **~1.05 seconds** per epoch, and **A2 "full"** models at **~2.5 seconds** per epoch.
 
-On GPU, my Radeon RX 6700 trains **A2 "lite"** models at **.3 seconds** per epoch, and **A2 "full"** models at **.76 seconds** per epoch.
+On GPU, my Radeon RX 6700 trains **A2 "lite"** models at **~0.16 seconds** per epoch, and **A2 "full"** models at **~0.4 seconds** per epoch.
 
 Performance depends highly on the following factors:
 
 - Raw CPU speed
 - Number of CPU cores
 - Size of memory caches
-- Compiler used
+- Compiler used (see below)
+
+### Compilers
+
+If you build nam-cpu-trainer yourself, the compiler makes a big difference to CPU speed. On Windows, **use clang, or Visual Studio 2026 or later**. On my Ryzen 7 5700X:
+
+| Compiler | CPU training time | Validation time |
+|---|---|---|
+| clang 22 (clang-cl) | 1x | 1x |
+| Visual Studio 2026 (MSVC 14.52) | about the same | about the same |
+| Visual Studio 2022 (MSVC 14.44) | **about 2x** | **about 1.5x** |
+
+The compiler doesn't change how fast the GPU itself runs, but validation is done on the CPU even when training on the GPU. With a fast GPU and a slow CPU build, training can end up waiting for validation.
+
+The Windows and Linux release downloads are already built with clang. To see which compiler a build used, run `nam-cpu-trainer --tune`: it's on the `Version` line of the report. See [Building from source](#building-from-source) for how to build with clang.
 
 ## Usage
 
@@ -38,7 +52,7 @@ Usage: nam-cpu-trainer [--help] [--version] [--input <input.wav>] [--output <out
                        [--input-noise <dBFS>] [--loss <lossSpec>] [--lr <learningRate>]
                        [--lr-decay <decay>] [--init <model.nam>] [--activation <name>]
                        [--ir <taps>] [--ir-lr-scale <scale>] [--gpu] [--cpu] [--gpu-check]
-                       [--benchmark] [--stop-file <path>] [--metadata <key=value>]...
+                       [--tune] [--benchmark] [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                        shows help message and exits
@@ -113,6 +127,14 @@ Optional arguments:
   --gpu-check                       Check the GPU against the CPU on made-up audio (no other
                                     options needed), print the results and timings, and exit. The
                                     exit code is 0 if the GPU matches the CPU
+  --tune                            Time training on the CPU and the GPU (no other options
+                                    needed), print a report, and save which is faster for each
+                                    model size. Later training without --gpu or --cpu uses that.
+                                    Tunes 3, 8 and 16 channels unless --channels is given;
+                                    --threads is used too, and other options are ignored. The
+                                    report is also useful to send with a question about speed. Run
+                                    it again after changing the GPU, its driver or this program's
+                                    version
   --benchmark                       Train on a generated signal instead of a capture (without -i
                                     and -o), and write no model: for comparing training speed
                                     between computers, the GPU and the CPU, or versions. The
@@ -170,6 +192,12 @@ Before training, the GPU is checked against the CPU: both compute one mini-batch
 
 `nam-cpu-trainer --gpu-check` runs that check on its own, on made-up audio, for the 3 and 8 channel models, and shows how long a mini-batch takes on the GPU and on the CPU. It needs no other options, so it's a quick way to see whether a machine's GPU works, and what to send in a bug report if it doesn't.
 
+`nam-cpu-trainer --tune` times training on the CPU and on the GPU for the 3, 8 and 16 channel models (or those given with `-c`), and saves which is faster for each. Without `--gpu` or `--cpu`, later training then uses that instead of the rule above, so an integrated GPU is used where it's faster, and the CPU where the GPU is slower. It takes about 20 seconds on a fast GPU, longer on a slow one, and is best run with nothing else busy. It also tries different ways of running the GPU code, and saves the fastest.
+
+The results are kept in `tuning.json`, in the same settings folder as the GUI's (`%APPDATA%\nam-cpu-trainer` on Windows, `~/.config/nam-cpu-trainer` elsewhere). They're ignored if the GPU, its driver, the CPU, the number of threads or the trainer's version changes, so run it again then. Delete the file to go back to the rule above.
+
+It prints a report with the trainer's version and compiler, the CPU, the GPU and its driver, and the times, which is the best thing to include in a question about speed. Nothing in it identifies you; the line after it, with the file's path, may have your user name in it.
+
 `nam-cpu-trainer --benchmark` trains on a generated signal instead of a capture, and writes no model, to compare training speed: between computers, GPU and CPU (with `--gpu` or `--cpu`), or versions. The signal is as long as NAM's standard input file, so an epoch takes as long as it would with a standard capture. It runs 100 epochs unless `--epochs` is given, and prints each model size's time; the other options (such as `-c`) work as for training.
 
 On a Mac, GPU training runs on [MoltenVK](https://github.com/KhronosGroup/MoltenVK), which translates Vulkan to Metal. The Mac download uses the `libMoltenVK.dylib` next to the trainer first, then an installed Vulkan loader or MoltenVK (from LunarG's Vulkan SDK or Homebrew). Setting `GPUGRAD_VULKAN_LIBRARY` to a library's path uses that one instead (on any system), for example another Vulkan driver. GPU training on Macs is new and hasn't yet been tried on Apple hardware, so the output of `--gpu-check` is very welcome, whatever it says.
@@ -177,8 +205,6 @@ On a Mac, GPU training runs on [MoltenVK](https://github.com/KhronosGroup/Molten
 The mini-batches train on the GPU, while the CPU threads still run validation after each epoch. The default loss (MSE and MR-STFT) and MSE alone run entirely on the GPU. Other losses (such as `esr`, or MR-STFT with `sc`) are computed on the CPU between the GPU's steps, which works, but is slower.
 
 For the MR-STFT loss, the target's spectra are computed once at the start, on the CPU, and kept in GPU memory: about 0.9 GB for the standard input file. If the GPU doesn't have room for them, a message says so and the loss is computed on the CPU instead.
-
-For example, on an AMD Radeon RX 6700, an epoch takes about 0.3 seconds for the 3 channel model and 0.8 seconds for the 8 channel model, so a packed model trains for 200 epochs in about 3.5 minutes.
 
 The GPU computes in a different order than the CPU, so a GPU run doesn't give the same model as a CPU run with the same seed, though the quality is comparable. `--ir` isn't supported on the GPU yet.
 
@@ -419,7 +445,7 @@ cmake --build . --config=release -j4
 
 Note - you'll have to change the Visual Studio version if you are using a different one. Also note that instead of "cmake --build", you can just load the .slnx file into Visual Studio and build it there.
 
-Performance can be highly dependent on compiler. In my experience, the **best performance can be had with recent versions of clang++**.
+CPU performance is highly dependent on the compiler (see [Compilers](#compilers)). In my experience, the **best performance can be had with recent versions of clang++**.
 
 To use clang on Windows, make sure you have the relevant packages installed using the Visual Studio installer ("C++ Clang Compiler for Windows" and "MSBuild support for LLVM (clang-cl) toolset"). CMake can't change the compiler of an existing build folder, so to switch, start from an empty build folder.
 

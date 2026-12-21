@@ -29,6 +29,9 @@ namespace NamTrainerGui
         /// otherwise the CPU), "gpu" (--gpu) or "cpu" (--cpu).</summary>
         public string TrainOn { get; set; } = "auto";
 
+        /// <summary>Whether Train suggests running Tune first when there are no results for the model size.</summary>
+        public bool SuggestTuning { get; set; } = true;
+
         /// <summary>The keys of the metadata fields whose values are kept between runs.</summary>
         public List<string> RememberedMetadata { get; set; } = new() { "modeled_by" };
 

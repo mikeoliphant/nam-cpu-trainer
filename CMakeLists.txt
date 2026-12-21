@@ -49,7 +49,7 @@ add_subdirectory(nam-eval)
 
 set(SOURCES
 	NeuralCpuTrainer.cpp
-	TrainerConfig.h)
+	TrainerConfig.h SystemInfo.h Tuning.h)
 
 add_executable(nam-cpu-trainer ${SOURCES})
 
