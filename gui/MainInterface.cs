@@ -26,6 +26,10 @@ namespace NamTrainerGui
         // The most characters a path box takes
         const int MaxPathLength = 1024;
 
+        // The lines the trainer's --tune prints around its report
+        const string TuningReportStart = "=== nam-cpu-trainer tuning report ===";
+        const string TuningReportEnd = "=== end of report ===";
+
         static readonly string TrainerExeName = OperatingSystem.IsWindows() ? "nam-cpu-trainer.exe" : "nam-cpu-trainer";
 
         string saveFile;
@@ -64,6 +68,7 @@ namespace NamTrainerGui
         TextButton trainButton;
         TextButton benchmarkButton;
         TextButton tuneButton;
+        TextButton copyReportButton;
         TextBlock statusText;
 
         // Written by the process's output threads, taken by the UI thread in HandleInput
@@ -75,6 +80,7 @@ namespace NamTrainerGui
         ERun currentRun;	// what the running trainer is doing
         bool trainAfterTuning;
         bool tuningOutOfDate;	// the trainer said it ignored the saved results
+        string tuningReport;	// from the last finished tuning, or null
         volatile bool trainerExited;
         bool stopRequested;
 
@@ -443,6 +449,15 @@ namespace NamTrainerGui
             };
             buttonStack.Children.Add(tuneButton);
 
+            // Shown once tuning has finished, until it's run again
+            copyReportButton = new TextButton("Copy Report")
+            {
+                Visible = false,
+                ToolTip = "Copy the tuning report, to paste it somewhere else",
+                ClickAction = CopyTuningReport
+            };
+            buttonStack.Children.Add(copyReportButton);
+
             statusText = new TextBlock("")
             {
                 VerticalAlignment = EVerticalAlignment.Center
@@ -770,6 +785,10 @@ namespace NamTrainerGui
 
             runTime.Restart();
 
+            // Training after tuning keeps the report: the log no longer has it
+            if (run == ERun.Tune)
+                SetTuningReport(null);
+
             // The button that started it stops it, and the others are hidden until it's done
             TextButton runButton = run switch
             {
@@ -1071,6 +1090,8 @@ namespace NamTrainerGui
             {
                 tuningOutOfDate = false;
 
+                SetTuningReport(FindTuningReport());
+
                 if (options.TrainOn is "gpu" or "cpu")
                     AddLogLine("Set \"Train on\" to Auto to train with these results");
 
@@ -1088,6 +1109,39 @@ namespace NamTrainerGui
 
                 SetStatus("Tuning failed (exit code " + exitCode + ")");
             }
+        }
+
+        // The report in the log, or null if there is none. Only the report: the line after it has a path, with the user's
+        // name in it.
+        string FindTuningReport()
+        {
+            int start = logLines.IndexOf(TuningReportStart);
+
+            if (start < 0)
+                return null;
+
+            int end = logLines.IndexOf(TuningReportEnd, start);
+
+            if (end < 0)
+                return null;
+
+            return string.Join("\n", logLines.GetRange(start, end - start + 1)) + "\n";
+        }
+
+        // Shows the Copy Report button if there is a report. The caller updates the layout (SetStatus does).
+        void SetTuningReport(string report)
+        {
+            tuningReport = report;
+
+            copyReportButton.Visible = (report != null);
+        }
+
+        void CopyTuningReport()
+        {
+            if (Layout.Current.SetClipboardText(tuningReport))
+                AddLogLine("Tuning report copied to the clipboard");
+            else
+                Layout.Current.ShowContinuePopup("Couldn't copy the report to the clipboard.");
         }
     }
 }

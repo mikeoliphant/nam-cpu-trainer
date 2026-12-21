@@ -8,6 +8,6 @@
 		<RootNamespace>NamTrainerGui</RootNamespace>
 	</PropertyGroup>
 	<ItemGroup>
-		<PackageReference Include="UILayout.MonoGame" Version="0.1.1" />
+		<PackageReference Include="UILayout.MonoGame" Version="0.1.2" />
 	</ItemGroup>
 </Project>
