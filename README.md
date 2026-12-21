@@ -126,11 +126,12 @@ Optional arguments:
                                     model). The file is removed when it's used, and must not exist
                                     at the start. For stopping runs that have no console to press
                                     ctrl-c in
-  -m, --metadata <key=value>        Add a key=value string to the model's metadata. Can be given
+  -m, --metadata <key=value>        Add a key=value pair to the model's metadata. Can be given
                                     more than once, e.g.:
                                         -m name="Boss SD-1" -m modeled_by=Mike
                                     NAM's standard keys include name, modeled_by, gear_make,
-                                    gear_model, gear_type and tone_type [may be repeated]
+                                    gear_model, gear_type, tone_type, input_level_dbu and
+                                    output_level_dbu [may be repeated]
 ```
 
 For example, to train for 100 epochs:
@@ -293,7 +294,7 @@ Extra information can be added to the output .nam file's metadata with `-m key=v
 nam-cpu-trainer -i input.wav -o output.wav -m name="Boss SD-1" -m modeled_by=Mike -m gear_type=pedal
 ```
 
-Values are stored as strings. NAM's standard metadata keys are `name`, `modeled_by`, `gear_make`, `gear_model`, `gear_type` and `tone_type`, which NAM players and model sites may show. Any other keys are stored as well. `date`, `loudness` and `nam_cpu_trainer` are written by the trainer and can't be set this way.
+NAM's [standard metadata keys](https://neural-amp-modeler.readthedocs.io/en/latest/model-file.html) are `name`, `modeled_by`, `gear_make`, `gear_model`, `gear_type` and `tone_type`, which NAM players and model sites may show, and `input_level_dbu` and `output_level_dbu`, which players may use for calibration. The two levels must be numbers; all other values are stored as strings. Any other keys are stored as well. `date`, `loudness` and `nam_cpu_trainer` are written by the trainer and can't be set this way.
 
 ### Reproducibility
 

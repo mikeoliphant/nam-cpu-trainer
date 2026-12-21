@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 
@@ -27,6 +28,12 @@ namespace NamTrainerGui
         /// <summary>Where to train: "auto" (the trainer's default: a discrete GPU in GPU builds if there is one,
         /// otherwise the CPU), "gpu" (--gpu) or "cpu" (--cpu).</summary>
         public string TrainOn { get; set; } = "auto";
+
+        /// <summary>The keys of the metadata fields whose values are kept between runs.</summary>
+        public List<string> RememberedMetadata { get; set; } = new() { "modeled_by" };
+
+        /// <summary>The values of the remembered metadata fields, by key.</summary>
+        public Dictionary<string, string> Metadata { get; set; } = new();
 
         public static GuiOptions Load(string path)
         {

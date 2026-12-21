@@ -25,6 +25,10 @@ namespace NamTrainerGui
 
         GuiOptions options;
 
+        // The metadata for the models trained, by key: the remembered fields (also in the options), and those for this
+        // session only
+        Dictionary<string, string> metadata;
+
         TextBox trainerPathBox;
         TextBox inputPathBox;
         TextBox outputPathBox;
@@ -110,6 +114,12 @@ namespace NamTrainerGui
             catch { }
 
             options ??= new GuiOptions();
+
+            // Null if the file says so
+            options.RememberedMetadata ??= new();
+            options.Metadata ??= new();
+
+            metadata = new Dictionary<string, string>(options.Metadata);
 
             options.TrainerPath = FindNewestTrainer(options.TrainerPath) ?? "";
         }
@@ -272,12 +282,44 @@ namespace NamTrainerGui
 
             modelStack.Children.Add(trainOnDropDown);
 
+            modelStack.Children.Add(new TextButton("Metadata...")
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                Margin = new LayoutPadding(20, 0, 0, 0),
+                ToolTip = "Name, author, gear and levels, written to the trained model",
+                ClickAction = EditMetadata
+            });
+
             stack.Children.Add(modelStack);
 
             return new Section(stack)
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch
             };
+        }
+
+        void EditMetadata()
+        {
+            MetadataDialog dialog = new MetadataDialog(metadata, options.RememberedMetadata, SetMetadata);
+
+            Layout.Current.ShowPopup(dialog, closeOnOutsideClick: false, dimBehind: true);
+        }
+
+        // Takes the metadata from the dialog, saving only the remembered fields' values
+        void SetMetadata(Dictionary<string, string> values, List<string> remembered)
+        {
+            metadata = values;
+
+            options.RememberedMetadata = remembered;
+            options.Metadata = new();
+
+            foreach (string key in remembered)
+            {
+                if (values.TryGetValue(key, out string value))
+                    options.Metadata[key] = value;
+            }
+
+            SaveOptions();
         }
 
         static HorizontalStack Row(string label, UIElement content)
@@ -563,7 +605,17 @@ namespace NamTrainerGui
                 startInfo.ArgumentList.Add(options.InputPath);
                 startInfo.ArgumentList.Add("--output");
                 startInfo.ArgumentList.Add(options.OutputPath);
+
+                foreach (MetadataField field in MetadataField.All)
+                {
+                    if (!metadata.TryGetValue(field.Key, out string value) || string.IsNullOrEmpty(value))
+                        continue;
+
+                    startInfo.ArgumentList.Add("--metadata");
+                    startInfo.ArgumentList.Add(field.Key + "=" + value);
+                }
             }
+
             startInfo.ArgumentList.Add("--channels");
             startInfo.ArgumentList.Add(options.Channels);
             startInfo.ArgumentList.Add("--epochs");

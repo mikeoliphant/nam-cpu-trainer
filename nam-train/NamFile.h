@@ -347,6 +347,12 @@ namespace namtrain
 	// User-supplied "key=value" strings for the model's metadata, in the order given
 	using MetadataPairs = std::vector<std::pair<std::string, std::string>>;
 
+	// NAM's standard metadata fields that are numbers. Players may not load a model that has them as strings.
+	inline bool IsNumericMetadata(std::string_view key)
+	{
+		return (key == "input_level_dbu") || (key == "output_level_dbu");
+	}
+
 	// Parses "key=value" metadata arguments (as given on the command line). trainerKey is the trainer's own metadata
 	// section, which can't be overridden (nor can date and loudness). Throws std::invalid_argument with a readable
 	// message.
@@ -373,6 +379,10 @@ namespace namtrain
 			if (std::find(reservedKeys.begin(), reservedKeys.end(), key) != reservedKeys.end())
 				throw std::invalid_argument("\"" + key + "\" is set by the trainer and can't be overridden");
 
+			// As JSON has numbers, since that's how it's written
+			if (IsNumericMetadata(key) && !nlohmann::json::parse(value, nullptr, false).is_number())
+				throw std::invalid_argument("\"" + key + "\" should be a number, not \"" + value + "\"");
+
 			for (const auto& [existingKey, existingValue] : pairs)
 			{
 				if (existingKey == key)
@@ -395,7 +405,7 @@ namespace namtrain
 			// Escaped by nlohmann; any invalid UTF-8 becomes U+FFFD instead of throwing
 			auto quote = [](const std::string& text) { return nlohmann::json(text).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); };
 
-			json += "\n    " + quote(key) + ": " + quote(value) + ",";
+			json += "\n    " + quote(key) + ": " + (IsNumericMetadata(key) ? value : quote(value)) + ",";
 		}
 
 		return json;

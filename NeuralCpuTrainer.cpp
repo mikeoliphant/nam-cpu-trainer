@@ -797,9 +797,9 @@ int main(int argc, char* argv[])
 	program.add_argument("-m", "--metadata")
 		.append()
 		.metavar("<key=value>")
-		.help(WrapHelp("Add a key=value string to the model's metadata. Can be given more than once, e.g.:\n"
+		.help(WrapHelp("Add a key=value pair to the model's metadata. Can be given more than once, e.g.:\n"
 			"    -m name=\"Boss SD-1\" -m modeled_by=Mike\n"
-			"NAM's standard keys include name, modeled_by, gear_make, gear_model, gear_type and tone_type", "[may be repeated]"));
+			"NAM's standard keys include name, modeled_by, gear_make, gear_model, gear_type, tone_type, input_level_dbu and output_level_dbu", "[may be repeated]"));
 
 	// --gpu-check runs on its own, without the options training requires
 	if (std::any_of(argv + 1, argv + argc, [](const char* arg) { return std::string_view(arg) == "--gpu-check"; }))
