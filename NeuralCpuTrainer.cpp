@@ -1368,7 +1368,16 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	size_t numThreads = (size_t)OptionalValue<int>(program, "--threads", config.Threads).value_or(0);
+	const int threadsOption = OptionalValue<int>(program, "--threads", config.Threads).value_or(0);
+
+	if (threadsOption < 0)
+	{
+		std::cerr << std::endl << "Invalid " << optionName("--threads", "threads") << ": " << threadsOption << " should be 1 or more" << std::endl;
+
+		return 1;
+	}
+
+	size_t numThreads = (size_t)threadsOption;
 
 	if (program.get<bool>("--gpu") && program.get<bool>("--cpu"))
 	{
