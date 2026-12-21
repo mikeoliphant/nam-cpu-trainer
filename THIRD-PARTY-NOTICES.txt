@@ -10,8 +10,8 @@ NAM Core's (see below). The Vulkan headers are built into every build; the Vulka
 The macOS release also includes MoltenVK (libMoltenVK.dylib, see below), whose license and those of the libraries built
 into it are in its licenses folder.
 
-The GUI (NamTrainerGui, in the gui folder of the Windows and Linux releases) is self-contained: its own third-party
-licenses (UILayout and the packages it uses, and the .NET runtime) are in gui/licenses.
+The GUI (NamTrainerGui) is self-contained: its own third-party licenses (UILayout and the packages it uses, and the
+.NET runtime) are in gui/licenses.
 
 Kept by hand: when a dependency is added, removed or changes its license, update this file.
 

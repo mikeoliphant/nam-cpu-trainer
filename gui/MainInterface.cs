@@ -94,7 +94,7 @@ namespace NamTrainerGui
         public bool CloseWanted { get; private set; }
 
         /// <param name="settingsPath">The settings file to use, or null for the usual one
-        /// (%APPDATA%\nam-cpu-trainer\GuiOptions.json).</param>
+        /// (GuiOptions.json in <see cref="SettingsFolder"/>).</param>
         public MainInterface(string settingsPath)
         {
             HorizontalAlignment = EHorizontalAlignment.Stretch;
@@ -118,7 +118,7 @@ namespace NamTrainerGui
 
         void LoadOptions(string settingsPath)
         {
-            saveFile = settingsPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "nam-cpu-trainer", "GuiOptions.json");
+            saveFile = settingsPath ?? SettingsFolder.FilePath("GuiOptions.json");
 
             try
             {

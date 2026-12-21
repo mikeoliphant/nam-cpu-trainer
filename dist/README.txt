@@ -56,10 +56,12 @@ zippering: how unevenly slowly fading notes die away, in dB (lower is smoother).
 GUI
 ---
 
-The Windows and Linux releases also have a GUI for the trainer: run NamTrainerGui (on Windows, NamTrainerGui.exe).
-It runs nam-cpu-trainer for you and shows the training's progress. It uses the nam-cpu-trainer next to it and the
-libraries in the gui folder, so keep the three together. It needs nothing else installed (it includes the .NET
+There is also a GUI for the trainer: run NamTrainerGui (on Windows, NamTrainerGui.exe). It runs nam-cpu-trainer for you
+and shows the training's progress. It uses the nam-cpu-trainer next to it and its own libraries (in the gui folder, or
+on a Mac the .dylib files next to it), so keep them together. It needs nothing else installed (it includes the .NET
 runtime).
+
+The Mac GUI is new, so please report how it works, at the address above.
 
 Its Benchmark button times training on a generated signal (nam-cpu-trainer's --benchmark) with the chosen model size,
 epochs and "Train on" setting, without needing capture files, and writes no model. Its Tune button (nam-cpu-trainer's
@@ -93,8 +95,8 @@ Requirements
 
   - Windows and Linux x64: a CPU with AVX2 (x86-64-v3).
   - Mac: Apple Silicon (arm64) only. macOS may need you to allow the program to run, since it isn't notarized: in a
-    terminal, "xattr -dr com.apple.quarantine nam-cpu-trainer" on the extracted folder covers the trainer and the
-    MoltenVK library (libMoltenVK.dylib) that GPU training uses.
+    terminal, "xattr -dr com.apple.quarantine nam-cpu-trainer" on the extracted folder covers the trainer, the GUI
+    and their libraries (.dylib files). The GUI uses .NET 10, which supports macOS 15 and later.
 
 
 License

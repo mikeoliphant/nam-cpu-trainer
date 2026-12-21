@@ -13,7 +13,7 @@ namespace NamTrainerGui
     /// </summary>
     public static class TuningResults
     {
-        static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "nam-cpu-trainer", "tuning.json");
+        static string FilePath => SettingsFolder.FilePath("tuning.json");
 
         /// <summary>
         /// Whether there are results for every one of these model sizes (a --channels value, such as "3,8"). They may be

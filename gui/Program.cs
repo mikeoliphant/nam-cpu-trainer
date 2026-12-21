@@ -80,6 +80,8 @@ namespace NamTrainerGui
         // dialog) in a gui folder beside it. Load them from there before MonoGame needs them: a library loaded by its
         // plain name (as MonoGame loads SDL) then gets the one already loaded, and .NET asks ResolvingUnmanagedDll for
         // the others. Run from a build folder, there is no gui folder and the libraries are next to the GUI as usual.
+        // They are in the Mac release too (its gui folder only has licenses): there, a plain name doesn't get a library
+        // already loaded from another folder, and MonoGame looks for SDL next to the GUI.
         static void LoadNativeLibraries()
         {
             string dir = Path.Combine(AppContext.BaseDirectory, "gui");

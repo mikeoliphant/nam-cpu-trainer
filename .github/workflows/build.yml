@@ -110,3 +110,21 @@ jobs:
       run: |
         cp "$MOLTENVK_DYLIB" build/
         bash .github/scripts/mac-gpu-smoke-test.sh build
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
+
+    # As in the release, so that starting it checks what users get
+    - name: Build GUI
+      run: bash .github/scripts/publish-mac-gui.sh stage
+
+    - name: GUI smoke test
+      run: bash .github/scripts/mac-gui-smoke-test.sh stage "$RUNNER_TEMP/mac-gui.png"
+
+    - name: Upload GUI screenshot
+      uses: actions/upload-artifact@v4
+      with:
+        name: mac-gui-screenshot
+        path: ${{runner.temp}}/mac-gui.png

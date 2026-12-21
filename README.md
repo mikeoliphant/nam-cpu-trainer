@@ -7,9 +7,11 @@ It trains on the CPU or GPU using a high-performance, highly portable training i
 ## Getting it
 
 Pre-built binaries for Windows x64, Linux x64 and Mac Arm64 can be downloaded from the [Releases](https://github.com/mikeoliphant/nam-cpu-trainer/releases) section. Note that the x64 binaries require a *reasonably* modern
-CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (not intel) Macs and will likely require some fiddling to let Apple's security let you run it: removing the download's quarantine flag from the whole folder (`xattr -dr com.apple.quarantine nam-cpu-trainer`) also covers the MoltenVK library that GPU training uses.
+CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (not intel) Macs and will likely require some fiddling to let Apple's security let you run it: removing the download's quarantine flag from the whole folder (`xattr -dr com.apple.quarantine nam-cpu-trainer`) also covers the GUI and the libraries next to it, such as the MoltenVK that GPU training uses.
 
 All three downloads train on the GPU when there is one (see [GPU training](#gpu-training)), and run fine on machines without Vulkan, training on the CPU. The Mac download includes MoltenVK (Vulkan on Apple's Metal), so it needs nothing installed.
+
+Every download also includes a GUI for the trainer, `NamTrainerGui`. The Mac one is new and has only been started on a build server so far, not tried by anyone on their own Mac, so please [report](https://github.com/mikeoliphant/nam-cpu-trainer/issues) how it works for you (a blurry or wrongly sized window, for example). It uses .NET 10, which supports macOS 15 and later.
 
 Every download also includes `nam-eval`, which scores a trained model against its capture (see [Evaluating models](#evaluating-models)).
 

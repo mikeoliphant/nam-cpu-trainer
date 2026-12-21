@@ -173,10 +173,18 @@ jobs:
         cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_OSX_ARCHITECTURES="arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET="13.3" -DTARGET_ARCH=apple-m1 -DCPUGRAD_GPU=ON
         cmake --build . --config $BUILD_TYPE -j4
 
-    # Extracts to a nam-cpu-trainer folder. No GUI: UILayout doesn't support macOS yet.
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
+
+    # The GUI next to the trainer, which it finds there, with its native libraries. Its licenses go in gui/.
+    - name: Build GUI
+      run: bash .github/scripts/publish-mac-gui.sh stage/nam-cpu-trainer
+
+    # Extracts to a nam-cpu-trainer folder
     - name: Add Archive
       run: |
-        mkdir -p stage/nam-cpu-trainer
         cp build/nam-cpu-trainer build/nam-eval/nam-eval "$MOLTENVK_DYLIB" LICENSE THIRD-PARTY-NOTICES.txt dist/README.txt stage/nam-cpu-trainer/
         bash .github/scripts/moltenvk-licenses.sh stage/nam-cpu-trainer
         codesign --force --sign - stage/nam-cpu-trainer/nam-cpu-trainer
@@ -187,6 +195,9 @@ jobs:
 
     - name: GPU smoke test
       run: bash .github/scripts/mac-gpu-smoke-test.sh stage/nam-cpu-trainer
+
+    - name: GUI smoke test
+      run: bash .github/scripts/mac-gui-smoke-test.sh stage/nam-cpu-trainer "$RUNNER_TEMP/mac-gui.png"
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1
