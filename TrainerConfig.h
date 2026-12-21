@@ -32,6 +32,7 @@ struct TrainerConfig
 	std::optional<std::filesystem::path> Init;	// a relative path in the file is relative to the file's folder
 	std::optional<int> Threads;
 	std::optional<int> Epochs;
+	std::optional<std::string> Patience;	// as a --patience value: a number of epochs, or a percentage like "5%"
 	std::optional<int> IRTaps;
 	std::optional<float> IRLearningRateScale;
 	std::optional<float> InputNoiseDb;
@@ -174,17 +175,28 @@ inline TrainerConfig LoadTrainerConfig(const std::filesystem::path& path)
 	if (json.contains("threads"))
 		config.Threads = (int)Integer(json.at("threads"), "threads", 1, std::numeric_limits<int>::max());
 
-	// The number of epochs, or as written to a .nam file: { "requested": ..., "completed": ..., "best": ... }
+	// The number of epochs, or as written to a .nam file: { "requested": ..., "patience": ..., "completed": ..., "best": ... }
 	if (json.contains("epochs"))
 	{
 		const nlohmann::json& epochs = json.at("epochs");
 
 		if (epochs.is_object())
 		{
-			CheckKeys(epochs, "epochs.", { "requested", "completed", "best" });
+			CheckKeys(epochs, "epochs.", { "requested", "patience", "completed", "best" });
 
 			if (epochs.contains("requested"))
 				config.Epochs = (int)Integer(epochs.at("requested"), "epochs.requested", 1, std::numeric_limits<int>::max());
+
+			// A number of epochs, or a percentage string like "5%" (checked along with --patience)
+			if (epochs.contains("patience"))
+			{
+				const nlohmann::json& patience = epochs.at("patience");
+
+				if (patience.is_string())
+					config.Patience = patience.get<std::string>();
+				else
+					config.Patience = std::to_string(Integer(patience, "epochs.patience", 1, std::numeric_limits<int>::max()));
+			}
 		}
 		else
 		{

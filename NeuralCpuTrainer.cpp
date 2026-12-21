@@ -98,6 +98,13 @@ struct IROptions
 	float LearningRateScale = 1;
 };
 
+// --patience: stop training a model once its validation ESR hasn't improved for this many epochs
+struct PatienceOptions
+{
+	std::string Text;	// as given ("50", or "5%" of the epochs), for the metadata. Empty for none.
+	size_t Epochs = 0;	// 0 for none
+};
+
 // The training and validation sections of the capture, as given (for the metadata) and parsed
 struct DataSections
 {
@@ -167,7 +174,7 @@ static nlohmann::ordered_json IRInfo(const IROptions& ir)
 // Trains one model and returns its .nam JSON, or nothing if training failed. Training starts from initSource's model if
 // given, otherwise from random weights.
 template <typename ModelTrainer>
-std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource& source, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const DataSections& sections)
+std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource& source, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const PatienceOptions& patience, const DataSections& sections)
 {
 	using ModelType = typename std::remove_reference_t<decltype(trainer.GetModel())>::A2;
 
@@ -261,11 +268,33 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 
 	std::vector<Clock::time_point> epochEnds;
 
+	// Once --patience stops training, an epoch that had already started (the GPU validates one epoch while training the
+	// next) is still reported, and may even be the best: so the message names no epoch, and is printed once
+	bool patienceStopped = false;
+
 	trainer.SetEpochCallback([&](size_t epoch, double loss)
 	{
 		epochEnds.push_back(Clock::now());
 
-		return StopEpochCallback(epoch, loss);
+		if (!StopEpochCallback(epoch, loss))
+			return false;
+
+		if (patienceStopped)
+			return false;
+
+		// --patience: only this model stops, so any remaining model sizes still train
+		const size_t epochsSinceBest = (epoch + 1) - trainer.GetBestEpoch();
+
+		if ((patience.Epochs > 0) && (epochsSinceBest >= patience.Epochs))
+		{
+			std::cout << std::endl << "No improvement in " << epochsSinceBest << " epochs (--patience " << patience.Text << "): stopping, keeping the best epoch." << std::endl;
+
+			patienceStopped = true;
+
+			return false;
+		}
+
+		return true;
 	});
 
 	const Clock::time_point trainingStart = Clock::now();
@@ -351,7 +380,21 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 		trainerInfo["init"] = initSource->Name;
 
 	trainerInfo["threads"] = trainer.GetNumThreads();
-	trainerInfo["epochs"] = { { "requested", trainer.GetMaxEpochs() }, { "completed", trainer.GetEpochsCompleted() }, { "best", trainer.GetBestEpoch() } };
+	nlohmann::ordered_json epochsInfo = { { "requested", trainer.GetMaxEpochs() } };
+
+	// As given: a number of epochs, or a percentage string
+	if (patience.Epochs > 0)
+	{
+		if (patience.Text.ends_with('%'))
+			epochsInfo["patience"] = patience.Text;
+		else
+			epochsInfo["patience"] = patience.Epochs;
+	}
+
+	epochsInfo["completed"] = trainer.GetEpochsCompleted();
+	epochsInfo["best"] = trainer.GetBestEpoch();
+
+	trainerInfo["epochs"] = epochsInfo;
 	trainerInfo["validation_esr"] = bestLoss;
 
 	if (ir.Taps > 0)
@@ -368,7 +411,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 }
 
 // Keeps the compiler happy
-std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const CaptureSource& source, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const DataSections& sections)
+std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const CaptureSource& source, size_t maxEpochs, float learningRate, float learningRateDecay, size_t numChannels, std::optional<float> inputNoiseDb, std::mt19937 noiseRand, const LossSpec& lossSpec, unsigned int seed, const InitSource* initSource, const IROptions& ir, const PatienceOptions& patience, const DataSections& sections)
 {
 	(void)trainer;
 	(void)sections;
@@ -383,6 +426,7 @@ std::optional<TrainedModel> TrainNAM(std::nullptr_t& trainer, const CaptureSourc
 	(void)seed;
 	(void)initSource;
 	(void)ir;
+	(void)patience;
 
 	return std::nullopt;
 }
@@ -597,6 +641,40 @@ static int RunGpuCheck()
 	return passed ? 0 : 1;
 }
 #endif
+
+// Parses --patience: a number of epochs, or a percentage of maxEpochs ("5%", rounded up, and at least 1 epoch). Throws
+// std::invalid_argument with a readable message.
+static PatienceOptions ParsePatience(const std::string& text, size_t maxEpochs)
+{
+	PatienceOptions patience;
+	patience.Text = TrimSpaces(text);
+
+	const bool percent = !patience.Text.empty() && (patience.Text.back() == '%');
+	const std::string number(TrimSpaces(percent ? patience.Text.substr(0, patience.Text.size() - 1) : patience.Text));
+
+	char* parseEnd = nullptr;
+
+	if (percent)
+	{
+		const double value = number.empty() ? 0 : std::strtod(number.c_str(), &parseEnd);
+
+		if (number.empty() || (*parseEnd != 0) || !(value > 0) || !(value <= 100))
+			throw std::invalid_argument("\"" + text + "\" should be a percentage of the epochs, greater than 0% and at most 100%");
+
+		patience.Epochs = std::max<size_t>(1, (size_t)std::ceil((value / 100) * (double)maxEpochs));
+
+		return patience;
+	}
+
+	const unsigned long value = number.empty() ? 0 : std::strtoul(number.c_str(), &parseEnd, 10);
+
+	if (number.empty() || (*parseEnd != 0) || (value < 1) || (number[0] == '-'))
+		throw std::invalid_argument("\"" + text + "\" should be a number of epochs (at least 1), or a percentage of them like \"5%\"");
+
+	patience.Epochs = (size_t)value;
+
+	return patience;
+}
 
 // Parses --channels: one channel count, or a comma-separated list for a packed model. Returned smallest first.
 // Throws std::invalid_argument with a readable message.
@@ -1010,6 +1088,11 @@ int main(int argc, char* argv[])
 		.help(WrapHelp("Maximum number of epochs to train for", "[default: 1000]"))
 		.scan<'i', int>();
 
+	program.add_argument("--patience")
+		.nargs(1)
+		.metavar("<epochs|percent%>")
+		.help(WrapHelp("Stop training a model once its validation ESR hasn't improved for this many epochs, keeping the best epoch. A number of epochs (\"50\"), or a percentage of --epochs (\"5%\", rounded up). Validation ESR is noisy from one epoch to the next, so a short patience can stop a model that is still improving. A packed model's sizes each stop on their own (off by default)"));
+
 	program.add_argument("--train-section")
 		.default_value(std::string(NamTrainSection))
 		.nargs(1)
@@ -1312,6 +1395,22 @@ int main(int argc, char* argv[])
 	if (source.Benchmark && !program.is_used("--epochs") && !config.Epochs)
 		maxEpochs = 100;
 
+	PatienceOptions patience;
+
+	if (const std::optional<std::string> patienceText = OptionalValue<std::string>(program, "--patience", config.Patience))
+	{
+		try
+		{
+			patience = ParsePatience(*patienceText, maxEpochs);
+		}
+		catch (const std::invalid_argument& e)
+		{
+			std::cerr << std::endl << "Invalid " << optionName("--patience", "epochs.patience") << ": " << e.what() << std::endl;
+
+			return 1;
+		}
+	}
+
 	const float learningRate = OptionValue<float>(program, "--lr", config.LearningRate);
 
 	if (!(learningRate > 0) || !std::isfinite(learningRate))
@@ -1483,6 +1582,9 @@ int main(int argc, char* argv[])
 	std::cout << "Loss: " << FormatLossSpec(lossSpec) << std::endl;
 	std::cout << "Random seed: " << seed << std::endl;
 
+	if (patience.Epochs > 0)
+		std::cout << "Patience: " << patience.Epochs << " epochs" << (patience.Text.ends_with('%') ? " (" + patience.Text + " of " + std::to_string(maxEpochs) + ")" : "") << " without a new best validation ESR" << std::endl;
+
 	if (initSource)
 		std::cout << "Initial weights: " << initSource->Name << std::endl;
 
@@ -1566,7 +1668,7 @@ int main(int argc, char* argv[])
 
 		std::visit([&](auto& modelTrainer)
 		{
-			model = TrainNAM(modelTrainer, source, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr, ir, sections);
+			model = TrainNAM(modelTrainer, source, maxEpochs, learningRate, learningRateDecay, numChannels, inputNoiseDb, noiseRand, lossSpec, seed, initSource ? &*initSource : nullptr, ir, patience, sections);
 
 			// A GPU that failed its check against the CPU isn't tried again for the remaining sizes
 			if constexpr (!std::is_same_v<std::decay_t<decltype(modelTrainer)>, std::nullptr_t>)
