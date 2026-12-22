@@ -15,7 +15,7 @@ For Macs there is a disk image (`.dmg`), with the GUI as an app to drag to Appli
 
 All the downloads train on the GPU when there is one (see [GPU training](#gpu-training)), and run fine on machines without Vulkan, training on the CPU. The Mac download includes MoltenVK (Vulkan on Apple's Metal), so it needs nothing installed.
 
-Every download also includes a GUI for the trainer, `NamTrainerGui`. The Mac one is new and has only been started on a build server so far, not tried by anyone on their own Mac, so please [report](https://github.com/mikeoliphant/nam-cpu-trainer/issues) how it works for you (a blurry or wrongly sized window, for example). It uses .NET 10, which supports macOS 15 and later.
+Every download also includes a GUI for the trainer, `NamTrainerGui`. The Mac one is new. It has trained models on a real Mac, but few people have tried it so far, so please [report](https://github.com/mikeoliphant/nam-cpu-trainer/issues) how it works for you (a blurry or wrongly sized window, for example). It uses .NET 10, which supports macOS 15 and later.
 
 Every download also includes `nam-eval`, which scores a trained model against its capture (see [Evaluating models](#evaluating-models)).
 
@@ -235,7 +235,7 @@ It prints a report with the trainer's version and compiler, the CPU, the GPU and
 
 `nam-cpu-trainer --benchmark` trains on a generated signal instead of a capture, and writes no model, to compare training speed: between computers, GPU and CPU (with `--gpu` or `--cpu`), or versions. The signal is as long as NAM's standard input file, so an epoch takes as long as it would with a standard capture. It runs 100 epochs unless `--epochs` is given, and prints each model size's time; the other options (such as `-c`) work as for training.
 
-On a Mac, GPU training runs on [MoltenVK](https://github.com/KhronosGroup/MoltenVK), which translates Vulkan to Metal. The Mac download uses the `libMoltenVK.dylib` next to the trainer first, then an installed Vulkan loader or MoltenVK (from LunarG's Vulkan SDK or Homebrew). Setting `GPUGRAD_VULKAN_LIBRARY` to a library's path uses that one instead (on any system), for example another Vulkan driver. GPU training on Macs is new and hasn't yet been tried on Apple hardware, so the output of `--gpu-check` is very welcome, whatever it says.
+On a Mac, GPU training runs on [MoltenVK](https://github.com/KhronosGroup/MoltenVK), which translates Vulkan to Metal. The Mac download uses the `libMoltenVK.dylib` next to the trainer first, then an installed Vulkan loader or MoltenVK (from LunarG's Vulkan SDK or Homebrew). Setting `GPUGRAD_VULKAN_LIBRARY` to a library's path uses that one instead (on any system), for example another Vulkan driver. GPU training on Macs is new. It has been tested on an M3 Max, an M4 Pro and an M5. On some Macs the CPU is faster for the larger models, so it's worth running `--tune`.
 
 The mini-batches train on the GPU, while the CPU threads still run validation after each epoch. The default loss (MSE and MR-STFT) and MSE alone run entirely on the GPU. Other losses (such as `esr`, or MR-STFT with `sc`) are computed on the CPU between the GPU's steps, which works, but is slower.
 
