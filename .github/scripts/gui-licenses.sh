@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 # Copies the licenses of what a self-contained GUI publish holds into <out>/licenses, a folder per component:
-# UILayout's (with the notices of the NuGet packages it brings in: MonoGame, SDL, OpenAL, NativeFileDialog, ...) and
+# UILayout's (with the notices of the NuGet packages it brings in: NativeFileDialog, StbImageSharp, ...) and
 # the .NET runtime's. Both come from the NuGet cache, in the versions the publish restored.
 #
 # Usage: gui-licenses.sh <rid> <out>
@@ -19,7 +19,7 @@ newest() {
   ls -d "$HOME"/.nuget/packages/$1/${2:-*}/ | sort -V | tail -1
 }
 
-uilayout=$(newest uilayout.monogame)
+uilayout=$(newest uilayout.opengl)
 mkdir -p "$out/licenses/UILayout"
 cp "${uilayout}LICENSE" "${uilayout}THIRD-PARTY-NOTICES.txt" "$out/licenses/UILayout/"
 

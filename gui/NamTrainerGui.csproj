@@ -9,6 +9,6 @@
 		<ApplicationIcon>Icon.ico</ApplicationIcon>
 	</PropertyGroup>
 	<ItemGroup>
-		<PackageReference Include="UILayout.MonoGame" Version="0.1.2" />
+		<PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.1" />
 	</ItemGroup>
 </Project>

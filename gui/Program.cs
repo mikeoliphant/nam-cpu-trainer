@@ -29,7 +29,7 @@ namespace NamTrainerGui
             if ((settingsIndex >= 0) && (settingsIndex + 1 < args.Length))
                 settingsPath = Path.GetFullPath(args[settingsIndex + 1]);
 
-            MonoGameLayout layout = new MonoGameLayout();
+            GpuLayout layout = new GpuLayout();
 
             const string title = "NAM CPU Trainer";
 
@@ -76,12 +76,10 @@ namespace NamTrainerGui
             mainInterface.KillTraining();
         }
 
-        // A release has the GUI as a single file next to the trainer, and its native libraries (SDL, OpenAL, the file
-        // dialog) in a gui folder beside it. Load them from there before MonoGame needs them: a library loaded by its
-        // plain name (as MonoGame loads SDL) then gets the one already loaded, and .NET asks ResolvingUnmanagedDll for
-        // the others. Run from a build folder, there is no gui folder and the libraries are next to the GUI as usual.
-        // They are in the Mac release too (its gui folder only has licenses): there, a plain name doesn't get a library
-        // already loaded from another folder, and MonoGame looks for SDL next to the GUI.
+        // A release has the GUI as a single file next to the trainer, and its native libraries (the file dialog's) in a
+        // gui folder beside it. Load them from there: .NET asks ResolvingUnmanagedDll for a library it doesn't find
+        // itself. Run from a build folder, there is no gui folder and the libraries are next to the GUI as usual. They
+        // are in the Mac release too (its gui folder only has licenses).
         static void LoadNativeLibraries()
         {
             string dir = Path.Combine(AppContext.BaseDirectory, "gui");
@@ -104,7 +102,7 @@ namespace NamTrainerGui
                 nativeLibraries.TryGetValue(BaseName(name), out IntPtr handle) ? handle : IntPtr.Zero;
         }
 
-        // A library's name without "lib", extension or version: "libopenal.so", "openal.dll" and "openal" are all "openal"
+        // A library's name without "lib", extension or version: "libnfd.so", "nfd.dll" and "nfd" are all "nfd"
         static string BaseName(string name)
         {
             name = Path.GetFileName(name);

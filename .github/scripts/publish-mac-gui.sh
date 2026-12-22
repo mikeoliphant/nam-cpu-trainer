@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 # Publishes the GUI for Apple Silicon into <dir>, next to the trainer: a self-contained single file (so it doesn't need
-# .NET installed) with its native libraries beside it, where MonoGame looks for them on a Mac, and its licenses in
+# .NET installed) with its native libraries beside it, where .NET looks for them, and its licenses in
 # <dir>/gui.
 #
 # Usage: publish-mac-gui.sh <dir>
