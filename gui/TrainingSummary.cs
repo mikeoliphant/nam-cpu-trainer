@@ -54,6 +54,7 @@ namespace NamTrainerGui
         static readonly Regex modelHeaderRegex = new(@"^=== (\d+) channels");
         static readonly Regex seedRegex = new(@"^Random seed: (\S+)");
         static readonly Regex lossRegex = new(@"^Loss: (.+)$");
+        static readonly Regex delayRegex = new(@"^Delay: (-?\d+) samples");
         static readonly Regex bestRegex = new(@"^Best (\S+): (\S+)");
         static readonly Regex wroteRegex = new(@"^Wrote .* to (.+)$");
         static readonly Regex versionRegex = new(@"^nam-cpu-trainer v(\S+)");
@@ -69,6 +70,9 @@ namespace NamTrainerGui
 
         public string Seed { get; private set; }
         public string LossSpec { get; private set; }
+
+        /// <summary>How many samples the capture was moved by to line up with the input.</summary>
+        public string DelaySamples { get; private set; }
 
         /// <summary>The training loss's name as the trainer prints it ("MSE/MR-STFT").</summary>
         public string TrainingLossName { get; private set; } = "Loss";
@@ -94,6 +98,7 @@ namespace NamTrainerGui
             current = null;
             Seed = null;
             LossSpec = null;
+            DelaySamples = null;
             WrittenModelPath = null;
             TrainingLossName = "Loss";
             ValidationLossName = "ESR";
@@ -199,6 +204,15 @@ namespace NamTrainerGui
             if (match.Success)
             {
                 LossSpec = match.Groups[1].Value;
+
+                return true;
+            }
+
+            match = delayRegex.Match(line);
+
+            if (match.Success)
+            {
+                DelaySamples = match.Groups[1].Value;
 
                 return true;
             }

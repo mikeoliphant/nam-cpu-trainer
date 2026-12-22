@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using UILayout;
 
 namespace NamTrainerGui
@@ -20,10 +21,13 @@ namespace NamTrainerGui
         // The widest text each column shows (the loss names are the trainer's, so the usual ones)
         static readonly string[] widestValues = { "16 channels", "Not trained", "1000 / 1000", "10.00 s", "0:00:00", "MSE/MR-STFT", "8.888E-05", "8.888E-05 (1000)" };
 
+        // The MR-STFT loss parameters at their defaults (the trainer prints every parameter)
+        static readonly Regex defaultLossParametersRegex = new(@":(sc=0|logmag=1|floor=-300)(?=[:,]|$)");
+
         float[] columnWidths;
 
         VerticalStack stack;
-        TextBlock infoText;
+        FittedTextBlock infoText;
         TextBlock elapsedText;
         VerticalStack grid;
 
@@ -63,8 +67,13 @@ namespace NamTrainerGui
             {
                 DesiredWidth = elapsedWidth
             });
-            infoRow.Children.Add(infoText = new TextBlock("Not started")
+
+            // Cut short if it doesn't fit in the rest of the row
+            infoRow.Children.Add(infoText = new FittedTextBlock()
             {
+                Text = "Not started",
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                RequestTextWidth = false,
                 TextColor = Layout.Current.Theme.MutedText
             });
 
@@ -165,20 +174,19 @@ namespace NamTrainerGui
             if (summary.Seed != null)
                 info += "Seed: " + summary.Seed;
 
+            if (summary.DelaySamples != null)
+                info += (info.Length > 0 ? "    " : "") + "Delay: " + summary.DelaySamples + " samples";
+
+            // Last, since it can be long: only it is cut short when there isn't room. The log has all of it.
             if (summary.LossSpec != null)
-                info += (info.Length > 0 ? "    " : "") + "Loss: " + summary.LossSpec;
+                info += (info.Length > 0 ? "    " : "") + "Loss: " + defaultLossParametersRegex.Replace(summary.LossSpec, "");
 
             if (info.Length == 0)
                 info = "Starting...";
 
-            if (info != infoText.Text)
-            {
-                infoText.Text = info;
+            infoText.Text = info;
 
-                layoutChanged = true;
-            }
-
-            // Text changes in the fixed-width cells only redraw; the rest needs laying out again
+            // Text changes only redraw, since none of the text's width affects the layout
             if (layoutChanged)
                 UpdateContentLayout();
 

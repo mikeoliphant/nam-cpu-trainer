@@ -82,33 +82,55 @@ static std::optional<cpugrad::LossTerm> ReadTrainedMrStft(const nlohmann::json& 
 	return std::nullopt;
 }
 
-// A section ("train" or "validation") as nam-cpu-trainer saved it in a model's metadata ("13:"). A packed model's own
-// metadata has none, so it comes from its first submodel that has one (all its sizes train on the same sections).
-// Nothing for a model trained elsewhere, or before the trainer saved its sections.
-static std::optional<std::string> ReadTrainedSection(const nlohmann::json& file, const std::string& name)
+// A value from the "data" that nam-cpu-trainer saved in a model's metadata ("train/section"). A packed model's own
+// metadata has none, so it comes from its first submodel that has it (all its sizes train on the same data). Null for a
+// model trained elsewhere, or before the trainer saved it.
+static nlohmann::json ReadTrainedData(const nlohmann::json& file, const std::string& name)
 {
-	const nlohmann::json::json_pointer pointer("/metadata/nam_cpu_trainer/data/" + name + "/section");
+	const nlohmann::json::json_pointer pointer("/metadata/nam_cpu_trainer/data/" + name);
 
-	if (file.contains(pointer) && file[pointer].is_string())
-		return file[pointer].get<std::string>();
+	if (file.contains(pointer))
+		return file[pointer];
 
 	const nlohmann::json::json_pointer submodelsPointer("/config/submodels");
 
 	if (!file.contains(submodelsPointer) || !file[submodelsPointer].is_array())
-		return std::nullopt;
+		return nullptr;
 
 	for (const nlohmann::json& submodel : file[submodelsPointer])
 	{
 		if (!submodel.is_object() || !submodel.contains("model"))
 			continue;
 
-		std::optional<std::string> section = ReadTrainedSection(submodel["model"], name);
+		nlohmann::json value = ReadTrainedData(submodel["model"], name);
 
-		if (section)
-			return section;
+		if (!value.is_null())
+			return value;
 	}
 
-	return std::nullopt;
+	return nullptr;
+}
+
+// A section ("train" or "validation") the model was trained with ("13:"), if it's known
+static std::optional<std::string> ReadTrainedSection(const nlohmann::json& file, const std::string& name)
+{
+	const nlohmann::json section = ReadTrainedData(file, name + "/section");
+
+	if (!section.is_string())
+		return std::nullopt;
+
+	return section.get<std::string>();
+}
+
+// The delay the model's capture was aligned by, if it's known
+static std::optional<int64_t> ReadTrainedDelay(const nlohmann::json& file)
+{
+	const nlohmann::json samples = ReadTrainedData(file, "delay/samples");
+
+	if (!samples.is_number_integer())
+		return std::nullopt;
+
+	return samples.get<int64_t>();
 }
 
 // The activation's name: a NAM activation is a name or { "type": name, ... }, and a list of them is shown as one name if
@@ -337,7 +359,7 @@ static bool IsSameSection(const namtrain::CaptureSection& section, std::string_v
 	return (section.Start == other.Start) && (section.End == other.End);
 }
 
-// Prints the delay, MSE, ESR and MR-STFT of a model's output against the capture over numFrames from offset. MR-STFT is
+// Prints the remaining delay (of the model's output, against the aligned capture), MSE, ESR and MR-STFT of a model's output against the capture over numFrames from offset. MR-STFT is
 // given as auraloss computes it, and also with the settings the model was trained with, if they're known. The trained
 // floor is for a target at the trainer's normalized level, which the capture is levelDb above.
 static void EvaluateModel(NeuralAudio::NeuralModel& model, const std::vector<float>& inData, const std::vector<float>& targetData, size_t offset, size_t numFrames, const std::optional<cpugrad::LossTerm>& trainedMrStft, double levelDb)
@@ -501,6 +523,11 @@ int main(int argc, char* argv[])
 		.metavar("<start:end>")
 		.help(namtrain::WrapHelp("The section of the capture to evaluate the model over, as nam-cpu-trainer's --validation-section. Without it, the one saved in the model's metadata by nam-cpu-trainer, else \"-9:\". With both sections the defaults, an output of 22 s or less is evaluated over its last 9 s, with the level measured over all of it"));
 
+	program.add_argument("--delay")
+		.nargs(1)
+		.metavar("<samples|auto>")
+		.help(namtrain::WrapHelp("How many samples the output lags behind the input, as nam-cpu-trainer's --delay. The output is moved by this much to line up before evaluating. \"auto\" measures it from the blips in NAM's standard (v3) input file. Without it, the delay saved in the model's metadata by nam-cpu-trainer, else 0"));
+
 	program.add_argument("-q", "--quality")
 		.default_value(1.0f)
 		.nargs(1)
@@ -510,7 +537,7 @@ int main(int argc, char* argv[])
 
 	try
 	{
-		program.parse_args(namtrain::ArgumentsWithDashValues(argc, argv, { "--train-section", "--validation-section" }));
+		program.parse_args(namtrain::ArgumentsWithDashValues(argc, argv, { "--train-section", "--validation-section", "--delay" }));
 	}
 	catch (const std::exception& e)
 	{
@@ -559,6 +586,23 @@ int main(int argc, char* argv[])
 		catch (const std::exception& e)
 		{
 			std::cerr << "Invalid " << option << ": " << e.what() << std::endl;
+
+			return 1;
+		}
+	}
+
+	std::optional<namtrain::CaptureDelay> delayOption;
+
+	if (program.is_used("--delay"))
+	{
+		try
+		{
+			delayOption = namtrain::ParseCaptureDelay(program.get("--delay"));
+			delayOption->NeedBlips = true;
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << "Invalid --delay: " << e.what() << std::endl;
 
 			return 1;
 		}
@@ -661,6 +705,20 @@ int main(int argc, char* argv[])
 					return 1;
 				}
 			}
+
+			namtrain::CaptureDelay delay;
+
+			if (delayOption)
+				delay = *delayOption;
+			else
+				delay.Samples = ReadTrainedDelay(namFile).value_or(0);
+
+			const namtrain::AppliedDelay applied = namtrain::ResolveCaptureDelay(delay, inData, targetData);
+
+			namtrain::AlignTarget(targetData, regions, applied.Samples);
+
+			if (delayOption || (applied.Samples != 0))
+				std::cout << "Capture delay" << (delayOption ? "" : " from the model") << ": " << namtrain::DescribeDelay(delay, applied) << std::endl;
 
 			auto seconds = [](size_t frames) { return namtrain::FormatSeconds((double)frames / namtrain::NamSampleRate); };
 

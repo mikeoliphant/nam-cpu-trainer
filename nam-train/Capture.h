@@ -5,7 +5,10 @@
 
 // A capture (input and target audio) prepared for training the way NAM's trainer prepares it
 
+#include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -189,13 +192,235 @@ namespace namtrain
 		return { *trainSection.Start, *trainSection.End, *validationSection.Start, *validationSection.End };
 	}
 
+	// NAM's standard (v3) input file has two blips (single-sample spikes) in silence, at 10.5 s and 11.5 s, for measuring
+	// how far a capture lags behind it
+	constexpr size_t NamBlipFrames[] = { 504'000, 552'000 };
+
+	// Silence before the first blip, where a capture's noise level is measured
+	constexpr size_t NamBlipNoiseStart = 492'000;
+	constexpr size_t NamBlipNoiseEnd = 498'000;
+
+	// How far before and after each blip its response is looked for. After the second blip, there's silence for 0.6 s.
+	constexpr size_t NamBlipLookBefore = 1'000;
+	constexpr size_t NamBlipLookAfter = NamSampleRate / 2;
+
+	constexpr size_t NamBlipsEnd = NamBlipFrames[1] + NamBlipLookAfter;
+
+	// Responses to the two blips this far apart (or more) can't both be right, as in NAM's trainer
+	constexpr int64_t NamBlipMaxDisagreement = 20;
+
+	// How far a capture lags behind its input: a number of samples (negative if it's ahead), or measured from the blips
+	struct CaptureDelay
+	{
+		bool Auto = false;
+		bool NeedBlips = false;	// for Auto: fail if the files don't have the blips, instead of using no delay
+		int64_t Samples = 0;	// if not Auto
+	};
+
+	// The delay a capture was aligned by
+	struct AppliedDelay
+	{
+		int64_t Samples = 0;
+		std::optional<int64_t> Measured;	// where the blips' response starts, if it was measured
+	};
+
+	// Parses a delay: "auto" or a whole number of samples (spaces around it are ignored). Throws std::invalid_argument
+	// with a readable message.
+	inline CaptureDelay ParseCaptureDelay(std::string_view text)
+	{
+		text = TrimSpaces(text);
+
+		CaptureDelay delay;
+
+		if (text == "auto")
+		{
+			delay.Auto = true;
+
+			return delay;
+		}
+
+		int32_t samples = 0;
+
+		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), samples);
+
+		if ((error != std::errc()) || (end != (text.data() + text.size())))
+			throw std::invalid_argument(std::format("\"{}\" should be a whole number of samples, or \"auto\"", text));
+
+		delay.Samples = samples;
+
+		return delay;
+	}
+
+	// Whether the input has the standard file's two blips, with silence around them
+	inline bool HasNamBlips(const std::vector<float>& input)
+	{
+		if (input.size() < NamBlipsEnd)
+			return false;
+
+		const float blipLevel = std::min(std::abs(input[NamBlipFrames[0]]), std::abs(input[NamBlipFrames[1]]));
+
+		if (!(blipLevel > 0.1f))
+			return false;
+
+		for (size_t i = NamBlipNoiseStart; i < NamBlipsEnd; i++)
+		{
+			if ((i == NamBlipFrames[0]) || (i == NamBlipFrames[1]))
+				continue;
+
+			if (std::abs(input[i]) > (0.01f * blipLevel))
+				return false;
+		}
+
+		return true;
+	}
+
+	// Measures how many samples after the input's blips the target's response to them starts. The input must have them
+	// (HasNamBlips()), and the target be long enough to. Throws std::runtime_error if the response isn't clear.
+	inline int64_t MeasureBlipDelay(const std::vector<float>& target)
+	{
+		float noisePeak = 0;
+
+		for (size_t i = NamBlipNoiseStart; i < NamBlipNoiseEnd; i++)
+			noisePeak = std::max(noisePeak, std::abs(target[i]));
+
+		// Well above the noise's peak: many more samples are searched than it's measured over, so some of the noise there
+		// is likely to be a little louder
+		const float threshold = (1.5f * noisePeak) + 0.0003f;
+
+		int64_t delays[2] = {};
+
+		for (size_t blip = 0; blip < 2; blip++)
+		{
+			const size_t start = NamBlipFrames[blip] - NamBlipLookBefore;
+			const size_t end = NamBlipFrames[blip] + NamBlipLookAfter;
+
+			size_t frame = start;
+
+			while ((frame < end) && !(std::abs(target[frame]) > threshold))
+				frame++;
+
+			if (frame == end)
+				throw std::runtime_error(std::format("the output has no clear response to blip {} (at {} s)", blip + 1, FormatSeconds((double)NamBlipFrames[blip] / NamSampleRate)));
+
+			if (frame == start)
+				throw std::runtime_error(std::format("the output isn't silent before blip {} (at {} s)", blip + 1, FormatSeconds((double)NamBlipFrames[blip] / NamSampleRate)));
+
+			delays[blip] = (int64_t)frame - (int64_t)NamBlipFrames[blip];
+		}
+
+		if (std::abs(delays[0] - delays[1]) >= NamBlipMaxDisagreement)
+			throw std::runtime_error(std::format("the two blips give different delays ({} and {} samples)", delays[0], delays[1]));
+
+		// Noise can hide the start of a response, which makes it seem later than it is
+		return std::min(delays[0], delays[1]);
+	}
+
+	// Works out the delay to align a capture by. Throws std::runtime_error with a readable message if it should be
+	// measured but can't be.
+	inline AppliedDelay ResolveCaptureDelay(const CaptureDelay& delay, const std::vector<float>& input, const std::vector<float>& target)
+	{
+		AppliedDelay applied;
+
+		if (!delay.Auto)
+		{
+			applied.Samples = delay.Samples;
+
+			return applied;
+		}
+
+		if (!HasNamBlips(input) || (target.size() < NamBlipsEnd))
+		{
+			if (delay.NeedBlips)
+				throw std::runtime_error("Can't measure the capture's delay: that needs NAM's standard (v3) input file, with blips at 10.5 s and 11.5 s, and an output of at least 12 s. Give the delay with --delay <samples>");
+
+			return applied;
+		}
+
+		try
+		{
+			applied.Measured = MeasureBlipDelay(target);
+		}
+		catch (const std::runtime_error& e)
+		{
+			throw std::runtime_error(std::format("Can't measure the capture's delay: {}. Check that the output is a capture of this input, or give the delay with --delay <samples> (0 if they're already aligned)", e.what()));
+		}
+
+		// One sample less than measured, as in NAM's trainer: a model can't predict its input, so it's better to leave a
+		// sample of delay than to remove one too many. An aligned capture is left as it is.
+		applied.Samples = (*applied.Measured == 0) ? 0 : (*applied.Measured - 1);
+
+		return applied;
+	}
+
+	// The delay for printing: "1023 samples (measured 1024, less 1 for safety)"
+	inline std::string DescribeDelay(const CaptureDelay& delay, const AppliedDelay& applied)
+	{
+		std::string text = std::format("{} samples", applied.Samples);
+
+		if (!delay.Auto)
+			return text;
+
+		if (!applied.Measured)
+			return text + " (not measured: the files don't have the standard NAM input's blips. If the output lags, give --delay <samples>)";
+
+		if (*applied.Measured == applied.Samples)
+			return text + " (measured)";
+
+		text += std::format(" (measured {}, less 1 for safety)", *applied.Measured);
+
+		if (*applied.Measured < 0)
+			text += ". The output is ahead of the input, which is unusual: check that they're the right files";
+
+		return text;
+	}
+
+	// Moves the target earlier by delay samples (later if it's negative), so it lines up with the input. Sections stay
+	// at the same place in the input: regions, worked out for the target's length before this, lose only the part the
+	// moved target no longer covers. Throws std::runtime_error with a readable message if that's all of one.
+	inline void AlignTarget(std::vector<float>& target, CaptureRegions& regions, int64_t delay)
+	{
+		const size_t numFrames = target.size();
+		const size_t distance = (size_t)std::abs(delay);
+
+		if (distance >= numFrames)
+			throw std::runtime_error(std::format("The delay ({} samples) is longer than the output ({} samples)", delay, numFrames));
+
+		size_t coveredStart = 0;
+		size_t coveredEnd = numFrames;
+
+		if (delay >= 0)
+		{
+			target.erase(target.begin(), target.begin() + distance);
+
+			coveredEnd -= distance;
+		}
+		else
+		{
+			target.insert(target.begin(), distance, 0.0f);
+			target.resize(numFrames);
+
+			coveredStart = distance;
+		}
+
+		for (auto [start, end] : { std::pair { &regions.TrainStart, &regions.TrainEnd }, std::pair { &regions.ValidationStart, &regions.ValidationEnd } })
+		{
+			*start = std::max(*start, coveredStart);
+			*end = std::min(*end, coveredEnd);
+
+			if (*end <= *start)
+				throw std::runtime_error(std::format("The delay ({} samples) leaves nothing of the {} section", delay, (start == &regions.TrainStart) ? "training" : "validation"));
+		}
+	}
+
 	// The target is normalized to this RMS level over the training region, like NAM's normalize_joint_dataset_output
 	constexpr double NamTargetNormalizeDb = -18.0;
 
 	struct NamCapture
 	{
 		std::vector<float> Input;
-		std::vector<float> Target;	// normalized: multiplied by TargetScale
+		std::vector<float> Target;	// aligned with the input, and normalized: multiplied by TargetScale
+
+		AppliedDelay Delay;	// what the target was aligned by
 
 		size_t TrainStart = 0;
 		size_t TrainFrames = 0;
@@ -212,17 +437,17 @@ namespace namtrain
 	};
 
 	// A capture from its input and target (mono, 48 kHz), split into the given training and validation sections, with
-	// the target normalized (the input is left alone). The input may be longer than the target: the target's length is
+	// the target moved earlier by the delay and normalized (the input is left alone). The input may be longer than the target: the target's length is
 	// used. targetName is the target's name in messages. Throws std::runtime_error with a readable message.
 	inline NamCapture MakeNamCapture(std::vector<float> input, std::vector<float> target, const std::string& targetName, const CaptureSection& trainSection,
-		const CaptureSection& validationSection)
+		const CaptureSection& validationSection, const CaptureDelay& delay = {})
 	{
 		NamCapture capture;
 
 		capture.Input = std::move(input);
 		capture.Target = std::move(target);
 
-		const size_t numFrames = capture.Target.size();
+		const size_t numFrames = capture.Target.size();	// before it's aligned
 
 		if (capture.Input.size() < numFrames)
 			throw std::runtime_error(std::format("The input ({} samples) is shorter than {} ({} samples)", capture.Input.size(), targetName, numFrames));
@@ -237,6 +462,10 @@ namespace namtrain
 		{
 			throw std::runtime_error(std::format("{} ({} s): {}", targetName, FormatSeconds((double)numFrames / NamSampleRate), e.what()));
 		}
+
+		capture.Delay = ResolveCaptureDelay(delay, capture.Input, capture.Target);
+
+		AlignTarget(capture.Target, regions, capture.Delay.Samples);
 
 		capture.TrainStart = regions.TrainStart;
 		capture.TrainFrames = regions.TrainEnd - regions.TrainStart;
@@ -259,16 +488,15 @@ namespace namtrain
 
 		capture.TargetScale = std::pow(10.0, NamTargetNormalizeDb / 20.0) / capture.TargetRMS;
 
-		for (size_t i = 0; i < numFrames; i++)
-		{
-			capture.Target[i] = (float)(capture.Target[i] * capture.TargetScale);
-		}
+		for (float& sample : capture.Target)
+			sample = (float)(sample * capture.TargetScale);
 
 		return capture;
 	}
 
 	// Reads a capture's input and target files: see MakeNamCapture()
-	inline NamCapture LoadNamCapture(const std::filesystem::path& inputPath, const std::filesystem::path& targetPath, const CaptureSection& trainSection, const CaptureSection& validationSection)
+	inline NamCapture LoadNamCapture(const std::filesystem::path& inputPath, const std::filesystem::path& targetPath, const CaptureSection& trainSection, const CaptureSection& validationSection,
+		const CaptureDelay& delay = {})
 	{
 		std::vector<float> input = LoadMonoAudio(inputPath);
 		std::vector<float> target = LoadMonoAudio(targetPath);
@@ -276,7 +504,7 @@ namespace namtrain
 		if (input.size() < target.size())
 			throw std::runtime_error(std::format("{} ({} samples) is shorter than {} ({} samples)", PathToUtf8(inputPath), input.size(), PathToUtf8(targetPath), target.size()));
 
-		return MakeNamCapture(std::move(input), std::move(target), PathToUtf8(targetPath), trainSection, validationSection);
+		return MakeNamCapture(std::move(input), std::move(target), PathToUtf8(targetPath), trainSection, validationSection, delay);
 	}
 
 	// NAM's standard layout (NamTrainSection and NamValidationSection)

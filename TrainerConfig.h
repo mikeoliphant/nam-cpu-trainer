@@ -40,6 +40,7 @@ struct TrainerConfig
 	std::optional<float> LearningRateDecay;
 	std::optional<std::string> TrainSection;	// as a --train-section "start:end"
 	std::optional<std::string> ValidationSection;
+	std::optional<std::string> Delay;	// as a --delay value: a number of samples, or "auto"
 };
 
 namespace TrainerConfigDetail
@@ -234,14 +235,15 @@ inline TrainerConfig LoadTrainerConfig(const std::filesystem::path& path)
 			config.LearningRateDecay = Number(optimizer.at("lr_decay"), "optimizer.lr_decay");
 	}
 
-	// The data sections: { "train": { "section": "13:" }, "validation": { "section": "-9:" } }, as written to a .nam file
-	// (where each also has its start_seconds and end_seconds in that capture, results). Older versions wrote
+	// The data sections: { "train": { "section": "13:" }, "validation": { "section": "-9:" },
+	// "delay": { "setting": "auto" } }, as written to a .nam file (where the sections also have their start_seconds and
+	// end_seconds in that capture, and the delay its samples and measured, results). Older versions wrote
 	// train_start_seconds and validation_seconds, results too.
 	if (json.contains("data"))
 	{
 		const nlohmann::json& data = Object(json.at("data"), "data");
 
-		CheckKeys(data, "data.", { "train", "validation", "train_start_seconds", "validation_seconds" });
+		CheckKeys(data, "data.", { "train", "validation", "delay", "train_start_seconds", "validation_seconds" });
 
 		for (const auto& [key, setting] : { std::pair { "train", &config.TrainSection }, std::pair { "validation", &config.ValidationSection } })
 		{
@@ -256,6 +258,20 @@ inline TrainerConfig LoadTrainerConfig(const std::filesystem::path& path)
 
 			if (section.contains("section"))
 				*setting = String(section.at("section"), prefix + ".section");
+		}
+
+		if (data.contains("delay"))
+		{
+			const nlohmann::json& delay = Object(data.at("delay"), "data.delay");
+
+			CheckKeys(delay, "data.delay.", { "setting", "samples", "measured" });
+
+			if (delay.contains("setting"))
+			{
+				const nlohmann::json& setting = delay.at("setting");
+
+				config.Delay = setting.is_number() ? std::to_string(Int(setting, "data.delay.setting")) : String(setting, "data.delay.setting");
+			}
 		}
 	}
 

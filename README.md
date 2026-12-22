@@ -55,11 +55,11 @@ Usage: nam-cpu-trainer [--help] [--version] [--input <input.wav>] [--output <out
                        [--config <config.json>] [--channels <channels>] [--threads <numThreads>]
                        [--epochs <maxEpochs>] [--patience <epochs|percent%>]
                        [--train-section <start:end>] [--validation-section <start:end>]
-                       [--rand <randomSeed>] [--input-noise <dBFS>] [--loss <lossSpec>]
-                       [--lr <learningRate>] [--lr-decay <decay>] [--init <model.nam>]
-                       [--activation <name>] [--ir <taps>] [--ir-lr-scale <scale>] [--gpu] [--cpu]
-                       [--gpu-check] [--tune] [--benchmark] [--stop-file <path>]
-                       [--metadata <key=value>]...
+                       [--delay <samples|auto>] [--rand <randomSeed>] [--input-noise <dBFS>]
+                       [--loss <lossSpec>] [--lr <learningRate>] [--lr-decay <decay>]
+                       [--init <model.nam>] [--activation <name>] [--ir <taps>]
+                       [--ir-lr-scale <scale>] [--gpu] [--cpu] [--gpu-check] [--tune]
+                       [--benchmark] [--stop-file <path>] [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                        shows help message and exits
@@ -95,6 +95,12 @@ Optional arguments:
   --validation-section <start:end>  The part of the capture to validate on, like --train-section.
                                     It can come before or after the training section. "-9:" (the
                                     default) is the last 9 s, ":9" the first 9 s [default: "-9:"]
+  --delay <samples|auto>            How many samples the output lags behind the input (negative if
+                                    it's ahead). The output is moved by this much to line up
+                                    before training. "auto" measures it from the two blips before
+                                    the training section in NAM's standard (v3) input file. By
+                                    default, files without the blips are trained on as they are;
+                                    giving --delay auto makes that an error [default: "auto"]
   -r, --rand <randomSeed>           Random seed, for repeatability (by default a random seed is
                                     used, and recorded in the model)
   --input-noise <dBFS>              Add Gaussian noise at this RMS level (e.g. -75) to the
@@ -341,7 +347,7 @@ NAM's [standard metadata keys](https://neural-amp-modeler.readthedocs.io/en/late
 
 The random seed is printed at the start of training. Re-running with `-r <seed>` and the same other settings (including the number of threads) reproduces the same model.
 
-The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), the impulse response's length and learning rate scale (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings and the training and validation sections (as given, and where they were in the capture).
+The output .nam file records the training settings and results in a `nam_cpu_trainer` section of its metadata: trainer version, loss, seed, the `--init` model's file name (if used), the impulse response's length and learning rate scale (if used), thread count, epochs (requested, completed and best), validation ESR, input noise (if used), target normalization, optimizer settings, the training and validation sections (as given, and where they were in the capture) and the delay (as given, and the samples the capture was aligned by).
 
 ### Training and validation sections
 
@@ -363,6 +369,22 @@ Only giving one of them keeps the other's default: `--validation-section :9` alo
 
 `nam-eval` scores a model over its validation section, and measures the capture's level over the training section, as the trainer does. It takes each section from its option if given, else from the model's metadata (for a model trained by nam-cpu-trainer), else the default. So a model trained with other sections is scored over the same ones without giving them again, and the options are for models trained elsewhere, or for scoring over another part of the capture.
 
+### Capture delay
+
+A capture often lags behind the input file, usually by an audio buffer or two in the recording setup. A model can't learn a delay longer than its receptive field at all, and a shorter one wastes some of the model and ends up as latency when playing it. So the output is lined up with the input before training.
+
+By default (`--delay auto`), the delay is measured from the two blips (single-sample spikes) at 10.5 s and 11.5 s in the standard v3 NAM/Tone3000 input file, for delays of up to half a second. The output is then moved by one sample less than measured, as in the standard NAM trainer, since a sample left over does no harm but one too many does. A capture that's already aligned isn't moved. The trainer prints the delay before training:
+
+```
+Delay: 1023 samples (measured 1024, less 1 for safety)
+```
+
+If the output's response to the blips isn't clear, or the two don't agree, training stops with an error rather than guessing. Give the delay yourself then: `--delay 1024` moves the output by exactly that many samples (a negative number is for an output that's ahead of the input), and `--delay 0` trains on the files as they are. Input files without the blips are also trained on as they are, unless `--delay auto` is given on the command line, which makes that an error.
+
+The training and validation sections stay at the same place in the input: aligning only takes the delay's length off the end of the capture.
+
+`nam-eval` aligns the capture by the delay saved in the model's metadata, or by its own `--delay` if given. Its "Delay samples" is what's left after that.
+
 ### Config files
 
 `--config <config.json>` reads option values from a JSON file. Options given on the command line override the file's values, and options in neither use their defaults:
@@ -371,7 +393,7 @@ Only giving one of them keeps the other's default: `--validation-section :9` alo
 nam-cpu-trainer -i input.wav -o output.wav --config settings.json -e 200
 ```
 
-The file is laid out like the `nam_cpu_trainer` metadata section, so a section copied from a .nam file works as a config file. Its results (`version`, `validation_esr`, `target_normalization`, the sections' `start_seconds` and `end_seconds`, and the completed and best epochs) are ignored, as are `segment` and `mini_batch`, which aren't options. Any other key is an error, so a misspelled setting doesn't go unnoticed. Every setting is optional:
+The file is laid out like the `nam_cpu_trainer` metadata section, so a section copied from a .nam file works as a config file. Its results (`version`, `validation_esr`, `target_normalization`, the sections' `start_seconds` and `end_seconds`, the delay's `samples` and `measured`, and the completed and best epochs) are ignored, as are `segment` and `mini_batch`, which aren't options. Any other key is an error, so a misspelled setting doesn't go unnoticed. Every setting is optional:
 
 ```json
 {
@@ -385,7 +407,7 @@ The file is laid out like the `nam_cpu_trainer` metadata section, so a section c
   "ir": { "taps": 256, "lr_scale": 0.25 },
   "input_noise_dbfs": -75,
   "optimizer": { "lr": 0.004, "lr_decay": 0.993 },
-  "data": { "train": { "section": "13:" }, "validation": { "section": "-9:" } }
+  "data": { "train": { "section": "13:" }, "validation": { "section": "-9:" }, "delay": { "setting": "auto" } }
 }
 ```
 
@@ -401,7 +423,7 @@ The file is laid out like the `nam_cpu_trainer` metadata section, so a section c
 | `ir` | `--ir` (`taps`) and `--ir-lr-scale` (`lr_scale`). `--ir` on the command line replaces the file's `lr_scale` too, since that is for the file's own length |
 | `input_noise_dbfs` | `--input-noise` |
 | `optimizer` | `--lr` (`lr`) and `--lr-decay` (`lr_decay`) |
-| `data` | `--train-section` (`train.section`) and `--validation-section` (`validation.section`) |
+| `data` | `--train-section` (`train.section`), `--validation-section` (`validation.section`) and `--delay` (`delay.setting`: a number of samples or `"auto"`, which here trains on files without the blips as they are) |
 
 `channels` and `activation` aren't in the metadata section: a model's channel count and activation are in its model configuration. A packed model's section has `channels`, but only the settings the sizes share (no epochs, optimizer or input noise), so for a packed model use one size's section, or add the settings to it.
 
@@ -427,7 +449,7 @@ Model "loudness" values are calculated and included in the output model.
 
 Current differences/limitations with respect to the standard python NAM trainer:
 
-- no auto-alignment is currently done for the input/output files
+- auto-alignment of the input/output files only works with the standard v3 input file (see [Capture delay](#capture-delay))
 - no "gain" value is added to the model
 
 ## Building from source

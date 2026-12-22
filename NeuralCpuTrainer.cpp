@@ -105,13 +105,15 @@ struct PatienceOptions
 	size_t Epochs = 0;	// 0 for none
 };
 
-// The training and validation sections of the capture, as given (for the metadata) and parsed
+// The training and validation sections of the capture and its delay, as given (for the metadata) and parsed
 struct DataSections
 {
 	std::string TrainText;
 	std::string ValidationText;
 	CaptureSection Train;
 	CaptureSection Validation;
+	std::string DelayText;
+	CaptureDelay Delay;
 };
 
 // What to train on: a capture's input and output files, or (for --benchmark) a generated signal
@@ -153,7 +155,7 @@ static std::vector<float> BenchmarkSignal()
 static NamCapture LoadCapture(const CaptureSource& source, const DataSections& sections)
 {
 	if (!source.Benchmark)
-		return LoadNamCapture(source.Input, source.Target, sections.Train, sections.Validation);
+		return LoadNamCapture(source.Input, source.Target, sections.Train, sections.Validation, sections.Delay);
 
 	std::vector<float> signal = BenchmarkSignal();
 
@@ -164,6 +166,17 @@ static NamCapture LoadCapture(const CaptureSource& source, const DataSections& s
 static nlohmann::ordered_json SectionInfo(const std::string& text, size_t start, size_t frames)
 {
 	return { { "section", text }, { "start_seconds", (double)start / NamSampleRate }, { "end_seconds", (double)(start + frames) / NamSampleRate } };
+}
+
+// The delay's place in the metadata: as given, and the samples the capture was aligned by
+static nlohmann::ordered_json DelayInfo(const std::string& text, const AppliedDelay& delay)
+{
+	nlohmann::ordered_json info = { { "setting", text }, { "samples", delay.Samples } };
+
+	if (delay.Measured)
+		info["measured"] = *delay.Measured;
+
+	return info;
 }
 
 static nlohmann::ordered_json IRInfo(const IROptions& ir)
@@ -198,6 +211,9 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 	{
 		return std::format("{} s to {} s ({} s)", FormatSeconds((double)start / NamSampleRate), FormatSeconds((double)(start + frames) / NamSampleRate), FormatSeconds((double)frames / NamSampleRate));
 	};
+
+	if (!source.Benchmark)
+		std::cout << "Delay: " << DescribeDelay(sections.Delay, capture.Delay) << std::endl;
 
 	std::cout << "Training section: " << formatSection(capture.TrainStart, capture.TrainFrames) << std::endl;
 	std::cout << "Validation section: " << formatSection(capture.ValidationStart, capture.ValidationFrames) << std::endl;
@@ -405,7 +421,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 
 	trainerInfo["target_normalization"] = { { "rms_dbfs", LinearToDbAmplitude(capture.TargetRMS) }, { "scale", capture.TargetScale } };
 	trainerInfo["optimizer"] = { { "lr", FloatForJson(trainer.GetLearningRate()) }, { "lr_decay", FloatForJson(trainer.GetLearningRateDecay()) }, { "segment", trainer.GetTrainingSize() }, { "mini_batch", trainer.GetMiniBatchSize() } };
-	trainerInfo["data"] = { { "train", SectionInfo(sections.TrainText, capture.TrainStart, capture.TrainFrames) }, { "validation", SectionInfo(sections.ValidationText, capture.ValidationStart, capture.ValidationFrames) } };
+	trainerInfo["data"] = { { "train", SectionInfo(sections.TrainText, capture.TrainStart, capture.TrainFrames) }, { "validation", SectionInfo(sections.ValidationText, capture.ValidationStart, capture.ValidationFrames) }, { "delay", DelayInfo(sections.DelayText, capture.Delay) } };
 
 	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo, irTaps, a2.GetActivationType());
 }
@@ -1105,6 +1121,12 @@ int main(int argc, char* argv[])
 		.metavar("<start:end>")
 		.help(WrapHelp("The part of the capture to validate on, like --train-section. It can come before or after the training section. \"-9:\" (the default) is the last 9 s, \":9\" the first 9 s", "[default: \"-9:\"]"));
 
+	program.add_argument("--delay")
+		.default_value(std::string("auto"))
+		.nargs(1)
+		.metavar("<samples|auto>")
+		.help(WrapHelp("How many samples the output lags behind the input (negative if it's ahead). The output is moved by this much to line up before training. \"auto\" measures it from the two blips before the training section in NAM's standard (v3) input file. By default, files without the blips are trained on as they are; giving --delay auto makes that an error", "[default: \"auto\"]"));
+
 	program.add_argument("-r", "--rand")
 		.nargs(1, 1)
 		.metavar("<randomSeed>")
@@ -1208,7 +1230,7 @@ int main(int argc, char* argv[])
 
 	try
 	{
-		program.parse_args(ArgumentsWithDashValues(argc, argv, { "--train-section", "--validation-section" }));
+		program.parse_args(ArgumentsWithDashValues(argc, argv, { "--train-section", "--validation-section", "--delay" }));
 	}
 	catch (const std::exception& e)
 	{
@@ -1367,6 +1389,22 @@ int main(int argc, char* argv[])
 
 		return 1;
 	}
+
+	sections.DelayText = TrimSpaces(OptionValue<std::string>(program, "--delay", config.Delay));
+
+	try
+	{
+		sections.Delay = ParseCaptureDelay(sections.DelayText);
+	}
+	catch (const std::exception& e)
+	{
+		std::cerr << std::endl << "Invalid " << optionName("--delay", "data.delay.setting") << ": " << e.what() << std::endl;
+
+		return 1;
+	}
+
+	// Not for a config file's "auto": one copied from a model's metadata has it when it was only the default
+	sections.Delay.NeedBlips = program.is_used("--delay");
 
 	const int threadsOption = OptionalValue<int>(program, "--threads", config.Threads).value_or(0);
 
