@@ -691,6 +691,9 @@ namespace NamTrainerGui
                 WorkingDirectory = FolderOf((run == ERun.Train) ? options.OutputPath : options.TrainerPath)
             };
 
+            // The trainer leaves out its warning about tuning: Train has its own popup for it
+            startInfo.Environment["NCT_GUI"] = "1";
+
             if (run == ERun.Tune)
             {
                 startInfo.ArgumentList.Add("--tune");

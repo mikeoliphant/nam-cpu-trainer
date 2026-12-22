@@ -4,7 +4,7 @@
 #pragma once
 
 // --tune's results: which is faster at each model size, the CPU or the GPU, and with which GPU settings. Kept as
-// tuning.json in the settings folder, for later runs in auto mode. They only apply to the system they were measured on.
+// tuning.json in the settings folder, or in a --tuning-file, for later runs in auto mode. They only apply to the system they were measured on.
 
 #include <filesystem>
 #include <fstream>
@@ -48,12 +48,19 @@ inline std::filesystem::path TuningPath()
 	return folder.empty() ? folder : (folder / "tuning.json");
 }
 
+// Where the results are kept
+struct TuningFile
+{
+	std::filesystem::path Path = TuningPath();
+	bool Given = false;	// with --tuning-file
+};
+
 // Nothing if there's no file, or it can't be read
-inline std::optional<Tuning> LoadTuning()
+inline std::optional<Tuning> LoadTuning(const std::filesystem::path& path)
 {
 	try
 	{
-		std::ifstream stream(TuningPath(), std::ifstream::binary);
+		std::ifstream stream(path, std::ifstream::binary);
 
 		if (!stream)
 			return std::nullopt;
@@ -81,10 +88,8 @@ inline std::optional<Tuning> LoadTuning()
 }
 
 // Returns whether it was written
-inline bool SaveTuning(const Tuning& tuning)
+inline bool SaveTuning(const Tuning& tuning, const std::filesystem::path& path)
 {
-	const std::filesystem::path path = TuningPath();
-
 	if (path.empty())
 		return false;
 

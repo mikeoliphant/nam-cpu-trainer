@@ -768,15 +768,71 @@ static TuningSystem GetTuningSystem(size_t numThreads)
 }
 
 #ifdef NCT_GPU
-// --tune's saved results, if there are any and they were measured on this system (with the same GPU, driver, threads
-// and version of this program)
-static std::optional<Tuning> LoadCurrentTuning(size_t numThreads)
+// What the saved --tune results were measured with that's different now ("GPU driver, thread count")
+static std::string TuningDifferences(const TuningSystem& saved, const TuningSystem& current)
 {
-	std::optional<Tuning> tuning = LoadTuning();
+	std::string differences;
 
-	if (!tuning)
-		return std::nullopt;
+	auto compare = [&](std::string_view name, const auto& savedValue, const auto& currentValue)
+	{
+		if (savedValue != currentValue)
+			differences += (differences.empty() ? "" : ", ") + std::string(name);
+	};
 
+	compare("nam-cpu-trainer version", saved.Version, current.Version);
+	compare("build", saved.Build, current.Build);
+	compare("CPU", saved.Cpu, current.Cpu);
+	compare("thread count", saved.Threads, current.Threads);
+	compare("GPU", saved.Gpu, current.Gpu);
+	compare("GPU driver", saved.GpuDriver, current.GpuDriver);
+
+	return differences;
+}
+
+// The --tune command that covers these model sizes (it tunes 3, 8 and 16 channels unless it's told otherwise)
+static std::string TuneCommand(const std::vector<size_t>& channelSizes, size_t numThreads, const TuningFile& tuningFile)
+{
+	std::string command = "nam-cpu-trainer --tune";
+	std::string channelList;
+	bool usualSizes = true;
+
+	for (size_t numChannels : channelSizes)
+	{
+		channelList += (channelList.empty() ? "" : ",") + std::to_string(numChannels);
+
+		if ((numChannels != 3) && (numChannels != 8) && (numChannels != 16))
+			usualSizes = false;
+	}
+
+	if (!usualSizes)
+		command += " -c " + channelList;
+
+	if (numThreads > 0)
+		command += " -t " + std::to_string(numThreads);
+
+	if (tuningFile.Given)
+		command += " --tuning-file \"" + PathToUtf8(tuningFile.Path) + "\"";
+
+	return command;
+}
+
+static void PrintTuningWarning(const std::string& reason, const std::string& command)
+{
+	const std::string line(80, '*');
+
+	std::cout << line << std::endl;
+	std::cout << "WARNING: " << reason << std::endl;
+	std::cout << "Training may be slower than it could be. To find the fastest way to train, run:" << std::endl << std::endl;
+	std::cout << "    " << command << std::endl << std::endl;
+	std::cout << "It takes about 20 seconds on a fast GPU, longer on a slow one." << std::endl;
+	std::cout << line << std::endl << std::endl;
+}
+
+// --tune's saved results, if there are any and they were measured on this system (with the same GPU, driver, threads
+// and version of this program). Warns if there are none for some of the model sizes, unless there's no GPU, when there's
+// nothing to choose between.
+static std::optional<Tuning> LoadCurrentTuning(const std::vector<size_t>& channelSizes, size_t numThreads, const TuningFile& tuningFile)
+{
 	TuningSystem system = GetTuningSystem(numThreads);
 
 	try
@@ -791,12 +847,39 @@ static std::optional<Tuning> LoadCurrentTuning(size_t numThreads)
 		return std::nullopt;
 	}
 
-	if (system == tuning->System)
-		return tuning;
+	std::optional<Tuning> tuning = LoadTuning(tuningFile.Path);
 
-	std::cout << "Ignoring the saved --tune results: they're for a different GPU, driver, CPU, thread count or version (run --tune again to update them)" << std::endl;
+	// The GUI has its own popup for this, and looks for the "Ignoring" line
+	const bool fromGui = (std::getenv("NCT_GUI") != nullptr);
 
-	return std::nullopt;
+	if (tuning && !(system == tuning->System))
+	{
+		if (fromGui)
+			std::cout << "Ignoring the saved --tune results: they're for a different GPU, driver, CPU, thread count or version (run --tune again to update them)" << std::endl;
+		else
+			PrintTuningWarning("the saved --tune results are out of date, so they aren't used.\nChanged since then: " + TuningDifferences(tuning->System, system) + ".", TuneCommand(channelSizes, numThreads, tuningFile));
+
+		return std::nullopt;
+	}
+
+	std::vector<size_t> untunedSizes;
+	std::string untunedList;
+
+	for (size_t numChannels : channelSizes)
+	{
+		if (tuning && tuning->Sizes.contains(numChannels))
+			continue;
+
+		untunedSizes.push_back(numChannels);
+		untunedList += (untunedList.empty() ? "" : ", ") + std::to_string(numChannels);
+	}
+
+	if (!untunedSizes.empty() && !fromGui)
+	{
+		PrintTuningWarning(tuning ? ("--tune hasn't been run for " + untunedList + " channels.") : "--tune hasn't been run on this computer.", TuneCommand(untunedSizes, numThreads, tuningFile));
+	}
+
+	return tuning;
 }
 #endif
 
@@ -983,8 +1066,17 @@ static TunedSize TuneSize(size_t numChannels, const TuneData& data, size_t numTh
 
 // --tune: times each model size on the CPU and the GPU, prints a report (with nothing in it that identifies the user, so
 // it can be shared), and saves the fastest choices for auto mode. Returns the exit code.
-static int RunTune(const std::vector<size_t>& channelSizes, size_t numThreads)
+static int RunTune(const std::vector<size_t>& channelSizes, size_t numThreads, const TuningFile& tuningFile)
 {
+	std::error_code error;
+
+	if (tuningFile.Given && std::filesystem::exists(tuningFile.Path, error) && !LoadTuning(tuningFile.Path))
+	{
+		std::cerr << std::endl << "Invalid --tuning-file: " << PathToUtf8(tuningFile.Path) << " exists and isn't a tuning file, so it won't be overwritten" << std::endl;
+
+		return 1;
+	}
+
 	Tuning tuning;
 	tuning.System = GetTuningSystem(numThreads);
 
@@ -1027,17 +1119,17 @@ static int RunTune(const std::vector<size_t>& channelSizes, size_t numThreads)
 	std::cout << std::endl << "=== end of report ===" << std::endl << std::endl;
 
 	// Sizes tuned earlier on the same system stay
-	if (std::optional<Tuning> earlier = LoadTuning(); earlier && (earlier->System == tuning.System))
+	if (std::optional<Tuning> earlier = LoadTuning(tuningFile.Path); earlier && (earlier->System == tuning.System))
 		tuning.Sizes.insert(earlier->Sizes.begin(), earlier->Sizes.end());
 
-	if (!SaveTuning(tuning))
+	if (!SaveTuning(tuning, tuningFile.Path))
 	{
-		std::cerr << "Couldn't save the results to " << PathToUtf8(TuningPath()) << std::endl;
+		std::cerr << "Couldn't save the results to " << PathToUtf8(tuningFile.Path) << std::endl;
 
 		return 1;
 	}
 
-	std::cout << "Saved to " << PathToUtf8(TuningPath()) << ". Training without --gpu or --cpu now uses " << (useGpu ? "the fastest for each model size." : "the CPU.") << std::endl;
+	std::cout << "Saved to " << PathToUtf8(tuningFile.Path) << ". Training " << (tuningFile.Given ? "with this --tuning-file, and " : "") << "without --gpu or --cpu" << (tuningFile.Given ? "," : "") << " now uses " << (useGpu ? "the fastest for each model size." : "the CPU.") << std::endl;
 
 	return 0;
 }
@@ -1198,6 +1290,11 @@ int main(int argc, char* argv[])
 		.flag()
 		.help(WrapHelp("Time training on the CPU and the GPU (no other options needed), print a report, and save which is faster for each model size. Later training without --gpu or --cpu uses that. Tunes 3, 8 and 16 channels unless --channels is given; --threads is used too, and other options are ignored. The report is also useful to send with a question about speed. Run it again after changing the GPU, its driver or this program's version"));
 
+	program.add_argument("--tuning-file")
+		.nargs(1)
+		.metavar("<tuning.json>")
+		.help(WrapHelp("With --tune, save the results to this file; otherwise, train with the results in it. The usual saved results are then neither used nor changed. As with those, results from a different system (or version) are ignored, with a warning"));
+
 	program.add_argument("--benchmark")
 		.flag()
 		.help(WrapHelp("Train on a generated signal instead of a capture (without -i and -o), and write no model: for comparing training speed between computers, the GPU and the CPU, or versions. The signal is as long as NAM's standard input file, so epochs take as long as with a standard capture, and the model learns to copy it. It trains for 100 epochs unless --epochs is given, and the other options work as for training. Prints each model size's time"));
@@ -1248,6 +1345,14 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
+	TuningFile tuningFile;
+
+	if (program.is_used("--tuning-file"))
+	{
+		tuningFile.Path = program.get("--tuning-file");
+		tuningFile.Given = true;
+	}
+
 	// --tune needs none of the options training requires
 	if (program.get<bool>("--tune"))
 	{
@@ -1262,7 +1367,7 @@ int main(int argc, char* argv[])
 
 		try
 		{
-			return RunTune(program.is_used("--channels") ? ParseChannels(program.get("--channels")) : std::vector<size_t>{ 3, 8, 16 }, (size_t)tuneThreads);
+			return RunTune(program.is_used("--channels") ? ParseChannels(program.get("--channels")) : std::vector<size_t>{ 3, 8, 16 }, (size_t)tuneThreads, tuningFile);
 		}
 		catch (const std::invalid_argument& e)
 		{
@@ -1597,6 +1702,13 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	if (tuningFile.Given && !LoadTuning(tuningFile.Path))
+	{
+		std::cerr << std::endl << "Invalid --tuning-file: " << PathToUtf8(tuningFile.Path) << " doesn't exist or isn't a tuning file (--tune with the same --tuning-file writes one)" << std::endl;
+
+		return 1;
+	}
+
 	if (program.is_used("--stop-file"))
 	{
 		stopFile = std::filesystem::path(program.get("--stop-file"));
@@ -1617,6 +1729,14 @@ int main(int argc, char* argv[])
 
 	for (size_t c : channelSizes)
 		channelList += (channelList.empty() ? "" : ", ") + std::to_string(c);
+
+	// Before anything else is printed, so its warning isn't missed
+	std::optional<Tuning> tuning;
+
+#ifdef NCT_GPU
+	if (trainOn != TrainOn::Cpu)
+		tuning = LoadCurrentTuning(channelSizes, numThreads, tuningFile);
+#endif
 
 	if (!configPath.empty())
 		std::cout << "Config: " << PathToUtf8(configPath) << std::endl;
@@ -1648,13 +1768,6 @@ int main(int argc, char* argv[])
 	stopDetail = "keeping the best epoch so far, and skipping any remaining model sizes";
 
 	StartStopHandling();
-
-	std::optional<Tuning> tuning;
-
-#ifdef NCT_GPU
-	if (trainOn != TrainOn::Cpu)
-		tuning = LoadCurrentTuning(numThreads);
-#endif
 
 	// Smallest first: it trains fastest, so a capture that isn't converging shows up soonest
 	std::vector<TrainedModel> models;

@@ -59,7 +59,8 @@ Usage: nam-cpu-trainer [--help] [--version] [--input <input.wav>] [--output <out
                        [--loss <lossSpec>] [--lr <learningRate>] [--lr-decay <decay>]
                        [--init <model.nam>] [--activation <name>] [--ir <taps>]
                        [--ir-lr-scale <scale>] [--gpu] [--cpu] [--gpu-check] [--tune]
-                       [--benchmark] [--stop-file <path>] [--metadata <key=value>]...
+                       [--tuning-file <tuning.json>] [--benchmark] [--stop-file <path>]
+                       [--metadata <key=value>]...
 
 Optional arguments:
   -h, --help                        shows help message and exits
@@ -154,6 +155,10 @@ Optional arguments:
                                     report is also useful to send with a question about speed. Run
                                     it again after changing the GPU, its driver or this program's
                                     version
+  --tuning-file <tuning.json>       With --tune, save the results to this file; otherwise, train
+                                    with the results in it. The usual saved results are then
+                                    neither used nor changed. As with those, results from a
+                                    different system (or version) are ignored, with a warning
   --benchmark                       Train on a generated signal instead of a capture (without -i
                                     and -o), and write no model: for comparing training speed
                                     between computers, the GPU and the CPU, or versions. The
@@ -215,7 +220,16 @@ Before training, the GPU is checked against the CPU: both compute one mini-batch
 
 `nam-cpu-trainer --tune` times training on the CPU and on the GPU for the 3, 8 and 16 channel models (or those given with `-c`), and saves which is faster for each. Without `--gpu` or `--cpu`, later training then uses that instead of the rule above, so an integrated GPU is used where it's faster, and the CPU where the GPU is slower. It takes about 20 seconds on a fast GPU, longer on a slow one, and is best run with nothing else busy. It also tries different ways of running the GPU code, and saves the fastest.
 
-The results are kept in `tuning.json`, in the same settings folder as the GUI's (`%APPDATA%\nam-cpu-trainer` on Windows, `~/.config/nam-cpu-trainer` elsewhere). They're ignored if the GPU, its driver, the CPU, the number of threads or the trainer's version changes, so run it again then. Delete the file to go back to the rule above.
+The results are kept in `tuning.json`, in the same settings folder as the GUI's (`%APPDATA%\nam-cpu-trainer` on Windows, `~/.config/nam-cpu-trainer` elsewhere). They're ignored if the GPU, its driver, the CPU, the number of threads or the trainer's version changes, so run it again then. Training prints a warning at the start when there are no results it can use for the model sizes being trained (unless it's told to use the CPU with `--cpu`, or there's no usable GPU). Delete the file to go back to the rule above.
+
+`--tuning-file <path>` keeps the results in a file of your choice instead: with `--tune` they're saved there, and without it training uses them. The usual `tuning.json` is then neither used nor changed. This is for servers and containers, where the settings folder may not last or be writable, for a file for each machine or thread count, and for testing:
+
+```
+nam-cpu-trainer --tune --tuning-file server1.json
+nam-cpu-trainer -i input.wav -o output.wav --tuning-file server1.json
+```
+
+Training stops with an error if the file is missing or isn't a tuning file. Results from a different system are ignored with a warning, as above, since the timings only apply where they were measured.
 
 It prints a report with the trainer's version and compiler, the CPU, the GPU and its driver, and the times, which is the best thing to include in a question about speed. Nothing in it identifies you; the line after it, with the file's path, may have your user name in it.
 
