@@ -123,8 +123,20 @@ jobs:
     - name: GUI smoke test
       run: bash .github/scripts/mac-gui-smoke-test.sh stage "$RUNNER_TEMP/mac-gui.png"
 
-    - name: Upload GUI screenshot
+    # The release's disk image, so that a broken app shows here first
+    - name: Disk image
+      run: |
+        cp build/nam-cpu-trainer build/nam-eval/nam-eval "$MOLTENVK_DYLIB" LICENSE THIRD-PARTY-NOTICES.txt stage/
+        bash .github/scripts/moltenvk-licenses.sh stage
+        bash .github/scripts/mac-dmg.sh stage 0.0.0 nam-cpu-trainer.dmg
+
+    - name: Disk image smoke test
+      run: bash .github/scripts/mac-dmg-smoke-test.sh nam-cpu-trainer.dmg "$RUNNER_TEMP/mac-app.png"
+
+    - name: Upload GUI screenshots
       uses: actions/upload-artifact@v4
       with:
-        name: mac-gui-screenshot
-        path: ${{runner.temp}}/mac-gui.png
+        name: mac-gui-screenshots
+        path: |
+          ${{runner.temp}}/mac-gui.png
+          ${{runner.temp}}/mac-app.png

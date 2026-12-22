@@ -195,6 +195,7 @@ jobs:
     runs-on: macos-latest
     env:
       ARCHIVE_NAME: nam-cpu-trainer-${{ needs.create_release.outputs.version }}-mac-arm64.tgz
+      DMG_NAME: nam-cpu-trainer-${{ needs.create_release.outputs.version }}-mac-arm64.dmg
     steps:
     - uses: actions/checkout@v3.3.0
       with:
@@ -234,6 +235,15 @@ jobs:
 
     - name: GUI smoke test
       run: bash .github/scripts/mac-gui-smoke-test.sh stage/nam-cpu-trainer "$RUNNER_TEMP/mac-gui.png"
+
+    # The same programs as an app to drag to Applications
+    - name: Disk image
+      run: bash .github/scripts/mac-dmg.sh stage/nam-cpu-trainer "$VERSION" "$DMG_NAME"
+      env:
+        VERSION: ${{ needs.create_release.outputs.version }}
+
+    - name: Disk image smoke test
+      run: bash .github/scripts/mac-dmg-smoke-test.sh "$DMG_NAME" "$RUNNER_TEMP/mac-app.png"
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1
@@ -244,3 +254,13 @@ jobs:
         asset_path: ./${{ env.ARCHIVE_NAME }}
         asset_name: ${{ env.ARCHIVE_NAME }}
         asset_content_type: application/tgz
+
+    - name: Upload Disk Image Asset
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create_release.outputs.upload_url }}
+        asset_path: ./${{ env.DMG_NAME }}
+        asset_name: ${{ env.DMG_NAME }}
+        asset_content_type: application/x-apple-diskimage

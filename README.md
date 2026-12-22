@@ -11,6 +11,8 @@ CPU that supports the AVX2 instruction set. The Mac binary is only for Arm64 (no
 
 For Windows there is an installer (`nam-cpu-trainer-<version>-setup.exe`), which adds the GUI to the Start menu, and a zip with the same files that runs from wherever you extract it.
 
+For Macs there is a disk image (`.dmg`), with the GUI as an app to drag to Applications, and a `.tgz` with the same programs for use from a terminal. The app isn't notarized by Apple, so macOS blocks it the first time you open it: go to System Settings > Privacy & Security and choose "Open Anyway", or run `xattr -dr com.apple.quarantine "/Applications/NAM CPU Trainer.app"`.
+
 All the downloads train on the GPU when there is one (see [GPU training](#gpu-training)), and run fine on machines without Vulkan, training on the CPU. The Mac download includes MoltenVK (Vulkan on Apple's Metal), so it needs nothing installed.
 
 Every download also includes a GUI for the trainer, `NamTrainerGui`. The Mac one is new and has only been started on a build server so far, not tried by anyone on their own Mac, so please [report](https://github.com/mikeoliphant/nam-cpu-trainer/issues) how it works for you (a blurry or wrongly sized window, for example). It uses .NET 10, which supports macOS 15 and later.

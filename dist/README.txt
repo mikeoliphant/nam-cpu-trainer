@@ -96,7 +96,8 @@ Requirements
   - Windows and Linux x64: a CPU with AVX2 (x86-64-v3).
   - Mac: Apple Silicon (arm64) only. macOS may need you to allow the program to run, since it isn't notarized: in a
     terminal, "xattr -dr com.apple.quarantine nam-cpu-trainer" on the extracted folder covers the trainer, the GUI
-    and their libraries (.dylib files). The GUI uses .NET 10, which supports macOS 15 and later.
+    and their libraries (.dylib files). The GUI uses .NET 10, which supports macOS 15 and
+    later. There is also a disk image (.dmg) with the GUI as an app to drag to Applications.
 
 
 License
