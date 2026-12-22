@@ -16,11 +16,22 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       upload_url: ${{steps.create_release.outputs.upload_url}}
+      version: ${{steps.version.outputs.version}}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # The version in the downloads' names: the GUI project's, the same as the trainer's (CMakeLists.txt)
+      - name: Version
+        id: version
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' gui/NamTrainerGui.csproj)
+          [ -n "$version" ] || { echo "::error::No <Version> in gui/NamTrainerGui.csproj"; exit 1; }
+
+          echo "Version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Create release
         id: create_release
@@ -39,7 +50,7 @@ jobs:
     needs: create_release
     runs-on: ubuntu-24.04
     env:
-      ARCHIVE_NAME: nam-cpu-trainer-linux-x64v3.tgz
+      ARCHIVE_NAME: nam-cpu-trainer-${{ needs.create_release.outputs.version }}-linux-x64v3.tgz
     steps:
     - uses: actions/checkout@v3.3.0
       with:
@@ -102,7 +113,8 @@ jobs:
     needs: create_release
     runs-on: windows-latest
     env:
-      ARCHIVE_NAME: nam-cpu-trainer-win-x64v3.zip
+      ARCHIVE_NAME: nam-cpu-trainer-${{ needs.create_release.outputs.version }}-win-x64v3.zip
+      INSTALLER_NAME: nam-cpu-trainer-${{ needs.create_release.outputs.version }}-setup.exe
     steps:
     - uses: actions/checkout@v3.3.0
       with:
@@ -149,12 +161,11 @@ jobs:
     # The same files as the zip's, as an installer (dist/nam-cpu-trainer.iss)
     - name: Installer
       shell: pwsh
+      env:
+        VERSION: ${{ needs.create_release.outputs.version }}
       run: |
-        $version = (dotnet msbuild gui/NamTrainerGui.csproj -nologo -getProperty:Version | Out-String).Trim()
-        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$version" "/DSourceDir=$PWD\stage" "/DOutputDir=$PWD\installer" dist\nam-cpu-trainer.iss
+        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\stage" "/DOutputDir=$PWD\installer" dist\nam-cpu-trainer.iss
         if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
-
-        "INSTALLER_NAME=nam-cpu-trainer-$version-setup.exe" >> $env:GITHUB_ENV
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1
@@ -183,7 +194,7 @@ jobs:
     needs: create_release
     runs-on: macos-latest
     env:
-      ARCHIVE_NAME: nam-cpu-trainer-mac-arm64.tgz
+      ARCHIVE_NAME: nam-cpu-trainer-${{ needs.create_release.outputs.version }}-mac-arm64.tgz
     steps:
     - uses: actions/checkout@v3.3.0
       with:
