@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org> -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- The application icon: the amplifier, filled dark with a dark edge outside its white lines, so that it shows on light
+     and dark backgrounds. The glow is wide translucent strokes, not a blur filter, which not every renderer supports. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="220 249.5 584 584">
+  <defs>
+    <path id="wave" d="M277,597 H328 C338.3,597 340.7,618 351,618 C365,618 368,552 382,552 C396.4,552 399.6,666 414,666 C429.3,666 432.7,498 448,498 C462.8,498 466.2,694 481,694 C495.4,694 498.6,568 513,568 C526.1,568 528.9,642 542,642 C556.8,642 560.2,509 575,509 C589.8,509 593.2,675 608,675 C622.8,675 626.2,559 641,559 C654.5,559 657.5,631 671,631 C683.2,631 685.8,597 698,597 H747"/>
+    <path id="corner" d="M286,329 H258 A22,22 0 0 0 236,351 V380 H259 V366 A14,14 0 0 1 273,352 H286 Z"/>
+    <g id="corners">
+      <use xlink:href="#corner"/>
+      <use xlink:href="#corner" transform="matrix(-1 0 0 1 1024 0)"/>
+      <use xlink:href="#corner" transform="matrix(1 0 0 -1 0 1124)"/>
+      <use xlink:href="#corner" transform="matrix(-1 0 0 -1 1024 1124)"/>
+    </g>
+    <g id="handle">
+      <path d="M430,336 V300 A12,12 0 0 1 442,288 H582 A12,12 0 0 1 594,300 V336"/>
+      <path d="M376,336 V326 A10,10 0 0 1 386,316 H430 M594,316 H638 A10,10 0 0 1 648,326 V336"/>
+    </g>
+  </defs>
+
+  <!-- Dark body and edge -->
+  <g fill="#18191d" stroke="#18191d" stroke-width="28" stroke-linejoin="round">
+    <use xlink:href="#handle" fill="none"/>
+    <rect x="242" y="336" width="540" height="452"/>
+    <use xlink:href="#corners"/>
+  </g>
+
+  <!-- Waveform -->
+  <g fill="none" stroke="#12b5d8" stroke-linejoin="round">
+    <use xlink:href="#wave" stroke-width="36" stroke-opacity="0.05"/>
+    <use xlink:href="#wave" stroke-width="29" stroke-opacity="0.08"/>
+    <use xlink:href="#wave" stroke-width="22" stroke-opacity="0.14"/>
+    <use xlink:href="#wave" stroke-width="14"/>
+  </g>
+
+  <!-- Amplifier -->
+  <g fill="none" stroke="#f5f5f5" stroke-width="12" stroke-linejoin="round">
+    <use xlink:href="#handle"/>
+    <rect x="242" y="336" width="540" height="452"/>
+    <rect x="277" y="370" width="470" height="383" rx="8"/>
+    <path d="M277,441 H747"/>
+    <g stroke-width="10">
+      <circle cx="448" cy="406" r="13.5"/>
+      <circle cx="512" cy="406" r="13.5"/>
+      <circle cx="576" cy="406" r="13.5"/>
+    </g>
+    <use xlink:href="#corners" fill="#18191d"/>
+  </g>
+</svg>

@@ -6,6 +6,7 @@
 		<RollForward>Major</RollForward>
 		<Nullable>disable</Nullable>
 		<RootNamespace>NamTrainerGui</RootNamespace>
+		<ApplicationIcon>Icon.ico</ApplicationIcon>
 	</PropertyGroup>
 	<ItemGroup>
 		<PackageReference Include="UILayout.MonoGame" Version="0.1.2" />

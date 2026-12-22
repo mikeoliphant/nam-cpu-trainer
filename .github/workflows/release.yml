@@ -140,6 +140,21 @@ jobs:
       run: |
         Copy-Item ${{github.workspace}}\build\Release\nam-cpu-trainer.exe, ${{github.workspace}}\build\nam-eval\Release\nam-eval.exe, ${{github.workspace}}\LICENSE, ${{github.workspace}}\THIRD-PARTY-NOTICES.txt, ${{github.workspace}}\dist\README.txt -Destination stage
         Compress-Archive -Path stage\* -Destination ${{ env.ARCHIVE_NAME }}
+
+    - name: Install Inno Setup
+      shell: pwsh
+      run: |
+        if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+
+    # The same files as the zip's, as an installer (dist/nam-cpu-trainer.iss)
+    - name: Installer
+      shell: pwsh
+      run: |
+        $version = (dotnet msbuild gui/NamTrainerGui.csproj -nologo -getProperty:Version | Out-String).Trim()
+        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$version" "/DSourceDir=$PWD\stage" "/DOutputDir=$PWD\installer" dist\nam-cpu-trainer.iss
+        if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+        "INSTALLER_NAME=nam-cpu-trainer-$version-setup.exe" >> $env:GITHUB_ENV
       
     - name: Upload Plugin Asset
       uses: actions/upload-release-asset@v1
@@ -150,6 +165,16 @@ jobs:
         asset_path: ./${{ env.ARCHIVE_NAME }}
         asset_name: ${{ env.ARCHIVE_NAME }}
         asset_content_type: application/zip
+
+    - name: Upload Installer Asset
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create_release.outputs.upload_url }}
+        asset_path: ./installer/${{ env.INSTALLER_NAME }}
+        asset_name: ${{ env.INSTALLER_NAME }}
+        asset_content_type: application/octet-stream
 
   # With GPU training on MoltenVK, shipped next to the trainer (libMoltenVK.dylib, with its licenses), so it needs
   # nothing installed. Without a usable GPU it trains on the CPU.
