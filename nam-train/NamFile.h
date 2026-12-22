@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "Audio.h"
 #include "json.hpp"
 #include "NAM.h"
 #include "a2json.h"
@@ -90,7 +91,10 @@ namespace namtrain
 	//
 	// The model can also have an impulse response after it, if one of at least the same length is being trained: numIRTaps
 	// taps (0 for none). numWeights doesn't include it.
-	inline InitModel LoadInitModel(const nlohmann::json& file, size_t numChannels, size_t numWeights, ActivationType activationType, size_t numIRTaps = 0)
+	//
+	// The model has to be for sampleRate, the capture's. Without one (if it isn't known yet), that isn't checked.
+	inline InitModel LoadInitModel(const nlohmann::json& file, size_t numChannels, size_t numWeights, ActivationType activationType, size_t numIRTaps = 0,
+		std::optional<uint32_t> sampleRate = NamSampleRate)
 	{
 		const nlohmann::json* model = &file;
 
@@ -123,8 +127,10 @@ namespace namtrain
 		if (model->value("architecture", "") != "WaveNet")
 			throw std::invalid_argument("not a WaveNet (A2) model");
 
-		if (model->contains("sample_rate") && (model->at("sample_rate").get<double>() != 48000.0))
-			throw std::invalid_argument(std::format("sample rate is {}, not 48000", model->at("sample_rate").get<double>()));
+		const double modelSampleRate = model->contains("sample_rate") ? model->at("sample_rate").get<double>() : (double)NamSampleRate;
+
+		if (sampleRate && (modelSampleRate != (double)*sampleRate))
+			throw std::invalid_argument(std::format("sample rate is {}, not {}", modelSampleRate, *sampleRate));
 
 		const nlohmann::json& layers = model->at("config").at("layers");
 
@@ -287,13 +293,13 @@ namespace namtrain
 	}
 
 	// The .nam "loudness": the model's output RMS level (dB) on 1 s of -15 dBFS pink noise. Uses the trainer's current
-	// model, as it would be exported (head scale included).
+	// model, as it would be exported (head scale included). sampleRate is the model's.
 	template <typename ModelTrainer>
-	inline double MeasureLoudness(ModelTrainer& trainer)
+	inline double MeasureLoudness(ModelTrainer& trainer, uint32_t sampleRate = NamSampleRate)
 	{
 		size_t receptiveField = trainer.GetModel().GetReceptiveField();
 
-		std::vector<float> noise = GeneratePinkNoise(NamSampleRate);
+		std::vector<float> noise = GeneratePinkNoise(sampleRate);
 		noise.insert(noise.begin(), receptiveField, 0.0f);
 
 		std::vector<float> noiseOutput(noise.size());
@@ -428,7 +434,14 @@ namespace namtrain
 		size_t Channels = 0;
 		std::string Json;
 		double Loudness = 0;
+		uint32_t SampleRate = NamSampleRate;
 	};
+
+	// A sample rate as .nam files have it ("48000.0")
+	inline std::string SampleRateToJson(uint32_t sampleRate)
+	{
+		return std::format("{:.1f}", (double)sampleRate);
+	}
 
 	inline std::string WeightsToJson(const std::vector<float>& weights)
 	{
@@ -449,9 +462,11 @@ namespace namtrain
 	// the trainer's own section as trainerKey: trainerInfo. Model is the trainer's A2 model type, and activationType
 	// the activation it was trained with.
 	//
-	// With an impulse response (irTaps, starting with the current sample's tap), it is a sequential model.
+	// With an impulse response (irTaps, starting with the current sample's tap), it is a sequential model. sampleRate is
+	// that of the capture it was trained on.
 	template <typename Model>
-	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo, const std::vector<float>& irTaps = {}, ActivationType activationType = ActivationType::LeakyReLU)
+	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo, const std::vector<float>& irTaps = {}, ActivationType activationType = ActivationType::LeakyReLU,
+		uint32_t sampleRate = NamSampleRate)
 	{
 		// One "activation" entry per layer
 		std::string activationStr;
@@ -470,6 +485,7 @@ namespace namtrain
 		std::vector<std::pair<std::string, std::string>> variables =
 		{
 			{"{{TRAINER_KEY}}", std::string(trainerKey) },
+			{"{{SAMPLE_RATE}}", SampleRateToJson(sampleRate) },
 			{"{{CHANNELS}}", std::to_string(numChannels) },
 			{"{{HEAD_KERNEL_SIZE}}", std::to_string(Model::HeadKernelSize) },
 			{"{{HEADSCALE}}", std::format("{:.9g}", weights[weights.size() - 1]) },	// full precision, so it matches the last weight
@@ -507,6 +523,7 @@ namespace namtrain
 		model.Channels = numChannels;
 		model.Json = jsonOutStr;
 		model.Loudness = loudness;
+		model.SampleRate = sampleRate;
 
 		return model;
 	}
@@ -523,7 +540,7 @@ namespace namtrain
 
 	// A packed ("SlimmableContainer") .nam file holding the models, smallest first. A player picks the first model whose
 	// max_value is above its size setting (0 to 1), so the thresholds are spread evenly, with the largest model at 1.0.
-	// The top-level loudness is the largest model's. The container's metadata gets the user's metadata, and the trainer's
+	// The top-level loudness and sample rate are the largest model's (all have the same sample rate). The container's metadata gets the user's metadata, and the trainer's
 	// own section as trainerKey: trainerInfo.
 	inline std::string PackedModelJson(const std::vector<TrainedModel>& models, const MetadataPairs& userMetadata, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo)
 	{
@@ -551,6 +568,7 @@ namespace namtrain
 		std::vector<std::pair<std::string, std::string>> variables =
 		{
 			{"{{TRAINER_KEY}}", std::string(trainerKey) },
+			{"{{SAMPLE_RATE}}", SampleRateToJson(models.back().SampleRate) },
 			{"{{DATE}}", CurrentDateJson() },
 			{"{{LOUDNESS}}", std::to_string(models.back().Loudness) },
 			{"{{TRAINER_INFO}}", TrainerInfoJson(trainerInfo) },

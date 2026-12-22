@@ -16,7 +16,7 @@ constexpr std::string_view MetadataJsonData = R"(
 constexpr std::string_view A2JsonData = R"(
 {
   "version": "0.7.0",{{METADATA}}
-  "sample_rate": 48000.0,
+  "sample_rate": {{SAMPLE_RATE}},
   "architecture": "WaveNet",
   "config": {
     "layers": [
@@ -103,14 +103,14 @@ constexpr std::string_view A2JsonData = R"(
 constexpr std::string_view A2IRJsonData = R"(
 {
   "version": "0.7.0",{{METADATA}}
-  "sample_rate": 48000.0,
+  "sample_rate": {{SAMPLE_RATE}},
   "architecture": "Sequential",
   "config": {
     "models": [
       {{A2_MODEL}},
       {
         "version": "0.7.0",
-        "sample_rate": 48000.0,
+        "sample_rate": {{SAMPLE_RATE}},
         "architecture": "Linear",
         "config": {
           "receptive_field": {{IR_TAPS}},
@@ -137,7 +137,7 @@ constexpr std::string_view PackedJsonData = R"(
     "loudness": {{LOUDNESS}},{{USER_METADATA}}
     "{{TRAINER_KEY}}": {{TRAINER_INFO}}
   },
-  "sample_rate": 48000.0,
+  "sample_rate": {{SAMPLE_RATE}},
   "architecture": "SlimmableContainer",
   "config": {
     "submodels": [

@@ -163,9 +163,9 @@ static NamCapture LoadCapture(const CaptureSource& source, const DataSections& s
 }
 
 // A section's place in the metadata: as given, and where that was in this capture
-static nlohmann::ordered_json SectionInfo(const std::string& text, size_t start, size_t frames)
+static nlohmann::ordered_json SectionInfo(const std::string& text, size_t start, size_t frames, uint32_t sampleRate)
 {
-	return { { "section", text }, { "start_seconds", (double)start / NamSampleRate }, { "end_seconds", (double)(start + frames) / NamSampleRate } };
+	return { { "section", text }, { "start_seconds", (double)start / sampleRate }, { "end_seconds", (double)(start + frames) / sampleRate } };
 }
 
 // The delay's place in the metadata: as given, and the samples the capture was aligned by
@@ -207,13 +207,18 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 		return std::nullopt;
 	}
 
-	auto formatSection = [](size_t start, size_t frames)
+	auto formatSeconds = [&](size_t frames) { return FormatSeconds((double)frames / capture.SampleRate); };
+
+	auto formatSection = [&](size_t start, size_t frames)
 	{
-		return std::format("{} s to {} s ({} s)", FormatSeconds((double)start / NamSampleRate), FormatSeconds((double)(start + frames) / NamSampleRate), FormatSeconds((double)frames / NamSampleRate));
+		return std::format("{} s to {} s ({} s)", formatSeconds(start), formatSeconds(start + frames), formatSeconds(frames));
 	};
 
+	if (capture.SampleRate != NamSampleRate)
+		std::cout << "Sample rate: " << capture.SampleRate << " Hz (from the files). The model is for this sample rate: a player that assumes " << NamSampleRate << " Hz won't sound right" << std::endl;
+
 	if (!source.Benchmark)
-		std::cout << "Delay: " << DescribeDelay(sections.Delay, capture.Delay) << std::endl;
+		std::cout << "Delay: " << DescribeDelay(sections.Delay, capture.Delay, capture.SampleRate) << std::endl;
 
 	std::cout << "Training section: " << formatSection(capture.TrainStart, capture.TrainFrames) << std::endl;
 	std::cout << "Validation section: " << formatSection(capture.ValidationStart, capture.ValidationFrames) << std::endl;
@@ -224,14 +229,14 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 
 	if (capture.TrainFrames < minTrainFrames)
 	{
-		std::cerr << "The training section is too short: it needs to be at least " << FormatSeconds((double)minTrainFrames / NamSampleRate) << " s" << std::endl;
+		std::cerr << "The training section is too short: it needs to be at least " << formatSeconds(minTrainFrames) << " s" << std::endl;
 
 		return std::nullopt;
 	}
 
 	if (capture.ValidationFrames <= receptiveField)
 	{
-		std::cerr << "The validation section is too short: it needs to be longer than " << FormatSeconds((double)receptiveField / NamSampleRate) << " s" << std::endl;
+		std::cerr << "The validation section is too short: it needs to be longer than " << formatSeconds(receptiveField) << " s" << std::endl;
 
 		return std::nullopt;
 	}
@@ -255,7 +260,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 
 		try
 		{
-			init = LoadInitModel(initSource->File, numChannels, a2.GetNumWeights(), a2.GetActivationType(), ir.Taps);
+			init = LoadInitModel(initSource->File, numChannels, a2.GetNumWeights(), a2.GetActivationType(), ir.Taps, capture.SampleRate);
 		}
 		catch (const std::exception& e)
 		{
@@ -381,7 +386,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 
 	std::cout << std::endl << "Best ESR: " << std::format("{:.8f}", bestLoss) << std::endl;
 
-	double loudnessRMS = MeasureLoudness(trainer);
+	double loudnessRMS = MeasureLoudness(trainer, capture.SampleRate);
 
 	std::cout << "Output RMS on -15dB input (\"loudness\"): " << loudnessRMS << std::endl;
 
@@ -421,9 +426,9 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 
 	trainerInfo["target_normalization"] = { { "rms_dbfs", LinearToDbAmplitude(capture.TargetRMS) }, { "scale", capture.TargetScale } };
 	trainerInfo["optimizer"] = { { "lr", FloatForJson(trainer.GetLearningRate()) }, { "lr_decay", FloatForJson(trainer.GetLearningRateDecay()) }, { "segment", trainer.GetTrainingSize() }, { "mini_batch", trainer.GetMiniBatchSize() } };
-	trainerInfo["data"] = { { "train", SectionInfo(sections.TrainText, capture.TrainStart, capture.TrainFrames) }, { "validation", SectionInfo(sections.ValidationText, capture.ValidationStart, capture.ValidationFrames) }, { "delay", DelayInfo(sections.DelayText, capture.Delay) } };
+	trainerInfo["data"] = { { "train", SectionInfo(sections.TrainText, capture.TrainStart, capture.TrainFrames, capture.SampleRate) }, { "validation", SectionInfo(sections.ValidationText, capture.ValidationStart, capture.ValidationFrames, capture.SampleRate) }, { "delay", DelayInfo(sections.DelayText, capture.Delay) } };
 
-	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo, irTaps, a2.GetActivationType());
+	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo, irTaps, a2.GetActivationType(), capture.SampleRate);
 }
 
 // Keeps the compiler happy
@@ -474,7 +479,8 @@ static void CheckInitModel(const nlohmann::json& file, ActivationType activation
 {
 	auto model = std::make_unique<A2Model<Channels>>();
 
-	LoadInitModel(file, Channels, model->GetNumWeights(), activationType, numIRTaps);
+	// Its sample rate is checked once the capture's is known
+	LoadInitModel(file, Channels, model->GetNumWeights(), activationType, numIRTaps, std::nullopt);
 }
 
 // Checks the --init file against a channel count, so a bad file is reported before any training. Throws

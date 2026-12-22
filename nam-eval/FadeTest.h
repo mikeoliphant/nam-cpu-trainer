@@ -32,8 +32,14 @@ namespace nameval
 			double MeanDb;
 		};
 
+		// The test for models at a sample rate
+		explicit FadeTest(uint32_t sampleRate) :
+			SampleRate(sampleRate)
+		{
+		}
+
 		// The model should be newly loaded. It is left at the end of the test signal.
-		static Result Run(NeuralAudio::NeuralModel& model)
+		Result Run(NeuralAudio::NeuralModel& model) const
 		{
 			const std::vector<float> input = MakeInput();
 			std::vector<float> output(input.size());
@@ -52,19 +58,19 @@ namespace nameval
 		}
 
 	private:
-		static constexpr size_t SampleRate = namtrain::NamSampleRate;
-		static constexpr size_t LeadInFrames = SampleRate;
-		static constexpr size_t NoteFrames = 10 * SampleRate;
-		static constexpr size_t GapFrames = SampleRate / 2;
+		const size_t SampleRate;
+		const size_t LeadInFrames = SampleRate;
+		const size_t NoteFrames = 10 * SampleRate;
+		const size_t GapFrames = SampleRate / 2;
 
 		// The peak level at the start of each note, and how far it fades
 		static constexpr double StartDb = -12;
 		static constexpr double FadeDb = 70;
 
 		// The start and end of each note aren't measured
-		static constexpr size_t SkipFrames = SampleRate / 2;
+		const size_t SkipFrames = SampleRate / 2;
 
-		static constexpr size_t HopFrames = SampleRate / 200;
+		const size_t HopFrames = SampleRate / 200;
 		static constexpr size_t MaxHarmonics = 40;
 		static constexpr double MaxFrequency = 15000;
 
@@ -73,13 +79,13 @@ namespace nameval
 
 		static constexpr double MinDb = -180;
 
-		static constexpr size_t GetNoteStart(size_t note)
+		size_t GetNoteStart(size_t note) const
 		{
 			return LeadInFrames + (note * (NoteFrames + GapFrames));
 		}
 
 		// Notes with a few harmonics, the higher ones fading faster, like a plucked string
-		static std::vector<float> MakeInput()
+		std::vector<float> MakeInput() const
 		{
 			constexpr int numHarmonics = 8;
 
@@ -114,12 +120,12 @@ namespace nameval
 			return input;
 		}
 
-		static double MeasureNote(const float* samples, double frequency)
+		double MeasureNote(const float* samples, double frequency) const
 		{
 			// Each hop's harmonics are measured over 8 periods
 			const size_t windowFrames = (size_t)std::lround(8 * SampleRate / frequency);
 			const size_t numHops = ((NoteFrames - (2 * SkipFrames) - windowFrames) / HopFrames) + 1;
-			const size_t numHarmonics = std::min(MaxHarmonics, (size_t)(MaxFrequency / frequency));
+			const size_t numHarmonics = std::min(MaxHarmonics, (size_t)(std::min(MaxFrequency, 0.45 * SampleRate) / frequency));
 
 			// The harmonics' complex amplitudes, by harmonic and then hop. They are relative to a sine that runs through the whole
 			// note, so they change slowly, and smoothly even where a harmonic's level passes through zero.

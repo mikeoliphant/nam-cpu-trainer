@@ -182,6 +182,20 @@ static size_t CountWeights(const nlohmann::json& model)
 	return count;
 }
 
+// The sample rate in a parsed model file, if it has one
+static std::optional<double> ReadSampleRate(const nlohmann::json& model)
+{
+	if (!model.contains("sample_rate") || !model["sample_rate"].is_number())
+		return std::nullopt;
+
+	const double sampleRate = model["sample_rate"].get<double>();
+
+	if (!(sampleRate >= 1))
+		return std::nullopt;
+
+	return sampleRate;
+}
+
 // One line on a model's structure (not a packed one's: see PrintModelSummary()). Throws nlohmann::json::exception if
 // the file isn't laid out as expected.
 static std::string ModelSummary(const nlohmann::json& model)
@@ -229,7 +243,7 @@ static std::string ModelSummary(const nlohmann::json& model)
 			}
 		}
 
-		const double sampleRate = model.contains("sample_rate") ? model["sample_rate"].get<double>() : 48000.0;
+		const double sampleRate = ReadSampleRate(model).value_or(namtrain::NamSampleRate);
 
 		return summary + std::format(" (receptive field {} samples, {:.1f} ms)", receptiveField, 1000.0 * (double)receptiveField / sampleRate);
 	}
@@ -425,9 +439,9 @@ static void EvaluateModel(NeuralAudio::NeuralModel& model, const std::vector<flo
 }
 
 // Prints how much zippering the model adds to slowly fading notes (see FadeTest.h). Lower is smoother.
-static void EvaluateFades(NeuralAudio::NeuralModel& model)
+static void EvaluateFades(NeuralAudio::NeuralModel& model, uint32_t sampleRate)
 {
-	const nameval::FadeTest::Result result = nameval::FadeTest::Run(model);
+	const nameval::FadeTest::Result result = nameval::FadeTest(sampleRate).Run(model);
 
 	std::string notes;
 
@@ -471,9 +485,13 @@ static void WriteFloatWav(const std::filesystem::path& path, const std::vector<f
 		throw std::runtime_error(std::format("Couldn't write {}", path.string()));
 }
 
-static std::unique_ptr<NeuralAudio::NeuralModel> LoadModel(const std::filesystem::path& namPath, float quality)
+// sampleRate is the model's
+static std::unique_ptr<NeuralAudio::NeuralModel> LoadModel(const std::filesystem::path& namPath, float quality, uint32_t sampleRate)
 {
 	NeuralAudio::NeuralModelLoader loader;
+
+	// NeuralAudio adapts a model to play at a multiple of its sample rate, so it has to know it isn't
+	loader.SetExternalSampleRate((int)sampleRate);
 
 	// For a packed model, NeuralAudio uses this to pick which of its models is active
 	loader.SetDefaultQualityScaleFactor(quality);
@@ -615,23 +633,38 @@ int main(int argc, char* argv[])
 		// Only rendering evaluates nothing, and renders at one quality
 		PrintModelSummary(namFile, program.is_used("--quality") || (program.is_used("--render") && !program.is_used("--output")));
 
-		std::vector<float> inData;
+		const std::optional<double> modelSampleRate = ReadSampleRate(namFile);
+
+		namtrain::MonoAudio input;
 
 		if (program.is_used("--input"))
-			inData = namtrain::LoadMonoAudio(program.get("--input"));
+		{
+			input = namtrain::ReadMonoAudio(program.get("--input"));
+
+			// A model without a sample rate (such as a Keras one) is taken to be for the input's
+			if (modelSampleRate && (*modelSampleRate != (double)input.SampleRate))
+				throw std::runtime_error(std::format("The model is for a sample rate of {} Hz, but {} has {} Hz", *modelSampleRate, program.get("--input"), input.SampleRate));
+		}
+		else if (modelSampleRate)
+		{
+			input.SampleRate = (uint32_t)std::lround(*modelSampleRate);
+		}
+
+		const std::vector<float>& inData = input.Samples;
+		const uint32_t sampleRate = input.SampleRate;
 
 		// Each gets its own model, so no model's state carries into another
 		if (program.is_used("--render"))
 		{
 			std::filesystem::path renderPath = program.get("--render");
 
-			auto model = LoadModel(namPath, quality);
+			auto model = LoadModel(namPath, quality, sampleRate);
 
 			std::vector<float> rendered(inData.size());
 
 			model->Process(inData.data(), rendered.data(), inData.size());
 
-			WriteFloatWav(renderPath, rendered, namtrain::NamSampleRate);
+			WriteFloatWav(renderPath, rendered, sampleRate);
 
 			std::cout << "Rendered " << inData.size() << " samples to " << renderPath.string() << std::endl;
 
@@ -649,7 +682,11 @@ int main(int argc, char* argv[])
 		{
 			std::filesystem::path capturePath = program.get("--output");
 
-			targetData = namtrain::LoadMonoAudio(capturePath);
+			namtrain::MonoAudio target = namtrain::ReadMonoAudio(capturePath);
+
+			namtrain::CheckSameSampleRate(program.get("--input"), input, capturePath, target);
+
+			targetData = std::move(target.Samples);
 
 			const size_t numFrames = targetData.size();
 
@@ -679,28 +716,30 @@ int main(int argc, char* argv[])
 			const bool standardLayout = (train.Source != SectionSource::CommandLine) && (validation.Source != SectionSource::CommandLine) &&
 				IsSameSection(train.Section, namtrain::NamTrainSection) && IsSameSection(validation.Section, namtrain::NamValidationSection);
 
-			if (standardLayout && (numFrames <= (namtrain::NamTrainStartFrames + namtrain::NamValidationFrames)))
+			const size_t validationFrames = namtrain::FramesAtRate(namtrain::NamValidationFrames, sampleRate);
+
+			if (standardLayout && (numFrames <= (namtrain::FramesAtRate(namtrain::NamTrainStartFrames, sampleRate) + validationFrames)))
 			{
 				// Too short for NAM's standard layout (like AmpCreator's short rigs): the last 9 s, with the level measured
 				// over the whole capture
-				if (numFrames < namtrain::NamValidationFrames)
+				if (numFrames < validationFrames)
 				{
 					std::cerr << "The output must be at least 9 s long" << std::endl;
 
 					return 1;
 				}
 
-				regions = { 0, numFrames, numFrames - namtrain::NamValidationFrames, numFrames };
+				regions = { 0, numFrames, numFrames - validationFrames, numFrames };
 			}
 			else
 			{
 				try
 				{
-					regions = namtrain::ResolveCaptureSections(train.Section, validation.Section, numFrames);
+					regions = namtrain::ResolveCaptureSections(train.Section, validation.Section, numFrames, sampleRate);
 				}
 				catch (const std::runtime_error& e)
 				{
-					std::cerr << namtrain::PathToUtf8(capturePath) << " (" << namtrain::FormatSeconds((double)numFrames / namtrain::NamSampleRate) << " s): " << e.what() << std::endl;
+					std::cerr << namtrain::PathToUtf8(capturePath) << " (" << namtrain::FormatSeconds((double)numFrames / sampleRate) << " s): " << e.what() << std::endl;
 
 					return 1;
 				}
@@ -713,14 +752,14 @@ int main(int argc, char* argv[])
 			else
 				delay.Samples = ReadTrainedDelay(namFile).value_or(0);
 
-			const namtrain::AppliedDelay applied = namtrain::ResolveCaptureDelay(delay, inData, targetData);
+			const namtrain::AppliedDelay applied = namtrain::ResolveCaptureDelay(delay, inData, targetData, sampleRate);
 
 			namtrain::AlignTarget(targetData, regions, applied.Samples);
 
 			if (delayOption || (applied.Samples != 0))
-				std::cout << "Capture delay" << (delayOption ? "" : " from the model") << ": " << namtrain::DescribeDelay(delay, applied) << std::endl;
+				std::cout << "Capture delay" << (delayOption ? "" : " from the model") << ": " << namtrain::DescribeDelay(delay, applied, sampleRate) << std::endl;
 
-			auto seconds = [](size_t frames) { return namtrain::FormatSeconds((double)frames / namtrain::NamSampleRate); };
+			auto seconds = [&](size_t frames) { return namtrain::FormatSeconds((double)frames / sampleRate); };
 
 			std::cout << "Validation section: " << seconds(regions.ValidationStart) << " s to " << seconds(regions.ValidationEnd) << " s (" << seconds(regions.ValidationEnd - regions.ValidationStart) << " s)" << std::endl;
 		}
@@ -735,7 +774,7 @@ int main(int argc, char* argv[])
 
 		for (size_t i = 0; i < qualities.size(); i++)
 		{
-			auto model = LoadModel(namPath, qualities[i]);
+			auto model = LoadModel(namPath, qualities[i], sampleRate);
 
 			if (model->HasQualityScaling())
 			{
@@ -750,10 +789,10 @@ int main(int argc, char* argv[])
 				EvaluateModel(*model, inData, targetData, regions.ValidationStart, regions.ValidationEnd - regions.ValidationStart, trainedMrStft, levelDb);
 
 				// A new model, so the capture's audio isn't still in its state
-				model = LoadModel(namPath, qualities[i]);
+				model = LoadModel(namPath, qualities[i], sampleRate);
 			}
 
-			EvaluateFades(*model);
+			EvaluateFades(*model, sampleRate);
 		}
 	}
 	catch (const std::exception& e)

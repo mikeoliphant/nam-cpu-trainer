@@ -402,6 +402,15 @@ The training and validation sections stay at the same place in the input: aligni
 
 `nam-eval` aligns the capture by the delay saved in the model's metadata, or by its own `--delay` if given. Its "Delay samples" is what's left after that.
 
+### Sample rates
+
+NAM models are normally for 48 kHz, but a model can be trained for another sample rate, such as for a device that only runs at 44.1 kHz. There's no option for it: the model gets the sample rate of the input and output files, which must be the same. To make a 44.1 kHz model, resample the standard input file to 44.1 kHz, and play and record it at that sample rate.
+
+- The model file records its sample rate, but not every player checks it. One that assumes 48 kHz won't sound right.
+- The model covers the same number of samples at any sample rate, so less time at a higher one: about 144 ms at 44.1 kHz, 132 ms at 48 kHz and 66 ms at 96 kHz. An epoch also takes longer at a higher sample rate, since there are more samples to train on.
+- The delay is still measured from the blips in a resampled standard input file. Resampling makes them ring a little, so it can come out up to about 0.3 ms short (or slightly negative, for a capture that's already aligned). That does no harm.
+- An `--init` model must have the same sample rate as the files, and so must a model given to `nam-eval`.
+
 ### Config files
 
 `--config <config.json>` reads option values from a JSON file. Options given on the command line override the file's values, and options in neither use their defaults:
@@ -460,13 +469,13 @@ The trainer is currently capable of training NAM A2 models of 1, 2, 3 ("lite"), 
 
 By default the training and validation sections are those of the standard v3 NAM/Tone3000 input file: the first 13 seconds are skipped, training runs from there to the validation section, and the last 9 seconds are used for validation. For other input files, set the sections with `--train-section` and `--validation-section` (see [Training and validation sections](#training-and-validation-sections)).
 
-The input and output files must be mono and 48 kHz, and the output long enough for both sections (with the defaults, longer than 22 seconds). The input can be longer than the output, but not shorter. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
+The input and output files must be mono and have the same sample rate (normally 48 kHz, see [Sample rates](#sample-rates)), and the output long enough for both sections (with the defaults, longer than 22 seconds). The input can be longer than the output, but not shorter. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
 
 Model "loudness" values are calculated and included in the output model.
 
 Current differences/limitations with respect to the standard python NAM trainer:
 
-- auto-alignment of the input/output files only works with the standard v3 input file (see [Capture delay](#capture-delay))
+- auto-alignment of the input/output files only works with the standard v3 input file, or a resampled copy of it (see [Capture delay](#capture-delay))
 - no "gain" value is added to the model
 
 ## Building from source
