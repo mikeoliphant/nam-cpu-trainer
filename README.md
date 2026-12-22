@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="gui/Logo.png" alt="nam-cpu-trainer logo" width="200">
+</p>
+
 # nam-cpu-trainer
 
 nam-cpu-trainer is a single-executable [neural-amp-modeler](https://github.com/sdatkinson/neural-amp-modeler) trainer with minimal external dependencies.
