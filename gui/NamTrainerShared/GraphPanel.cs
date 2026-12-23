@@ -9,7 +9,8 @@ namespace NamTrainerShared
 {
     /// <summary>
     /// The validation loss per epoch of the model being trained (or the last one trained), as a graph, with what it
-    /// shows and its vertical range (zero to the value at its top).
+    /// shows and its vertical range (zero to the value at its top). As high as the graph's usual height, or stretched: the
+    /// graph then takes the room there is.
     /// </summary>
     public class GraphPanel : Section
     {
@@ -26,13 +27,16 @@ namespace NamTrainerShared
             VerticalStack stack = new VerticalStack()
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
                 ChildSpacing = 4
             };
             Content = stack;
 
+            // Not stretched vertically, as a Dock is by default: the graph gets all the room to spare
             Dock header = new Dock()
             {
-                HorizontalAlignment = EHorizontalAlignment.Stretch
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Top
             };
             stack.Children.Add(header);
 
@@ -57,6 +61,7 @@ namespace NamTrainerShared
             stack.Children.Add(graph = new ProgressGraph()
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
                 DesiredHeight = 140
             });
         }

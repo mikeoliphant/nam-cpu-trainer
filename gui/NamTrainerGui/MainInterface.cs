@@ -31,7 +31,7 @@ namespace NamTrainerGui
         /// </summary>
         public Action<string, string> TrainerInfoAction { get; set; }
 
-        SwipeList logList;
+        LogPanel logPanel;
 
         SummaryPanel summaryPanel;
         GraphPanel graphPanel;
@@ -74,7 +74,10 @@ namespace NamTrainerGui
 
             Children.Add(graphPanel = new GraphPanel());
 
-            Children.Add(LogSection());
+            Children.Add(new Section(logPanel = new LogPanel())
+            {
+                VerticalAlignment = EVerticalAlignment.Stretch
+            });
 
             Children.Add(ButtonRow());
         }
@@ -131,39 +134,6 @@ namespace NamTrainerGui
             return new Section(stack)
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch
-            };
-        }
-
-        UIElement LogSection()
-        {
-            HorizontalStack logStack = new HorizontalStack()
-            {
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                VerticalAlignment = EVerticalAlignment.Stretch,
-                ChildSpacing = 4
-            };
-
-            logList = new SwipeList()
-            {
-                Font = Layout.Current.Theme.SmallFont,
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                VerticalAlignment = EVerticalAlignment.Stretch
-            };
-            logStack.Children.Add(logList);
-
-            VerticalScrollBarWithArrows scrollBar = new VerticalScrollBarWithArrows()
-            {
-                VerticalAlignment = EVerticalAlignment.Stretch
-            };
-            logStack.Children.Add(scrollBar);
-
-            // Items are given with the first output (ShowLogEnd), once the list has its size for the scroll bar
-            logList.SetScrollBar(scrollBar.ScrollBar);
-
-            return new Section(logStack)
-            {
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                VerticalAlignment = EVerticalAlignment.Stretch
             };
         }
 
@@ -509,15 +479,7 @@ namespace NamTrainerGui
                 summaryPanel.SetElapsed(runner.Elapsed);
 
             if (changes.HasFlag(ETrainerChanges.Log))
-                ShowLogEnd();
-        }
-
-        void ShowLogEnd()
-        {
-            // Reassigning the list updates the scroll bar for the new count
-            logList.Items = runner.LogLines;
-
-            logList.SetTopItem(runner.LogLines.Count);
+                logPanel.ShowEnd(runner.LogLines);
         }
 
         void TrainingFinished()

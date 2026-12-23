@@ -38,6 +38,9 @@ namespace NamTrainerShared
         /// <summary>Whether Train suggests running Tune first when there are no results for the model size.</summary>
         public bool SuggestTuning { get; set; } = true;
 
+        /// <summary>Whether to warn before making a model for a sample rate other than 48 kHz (in the capture plugin).</summary>
+        public bool WarnSampleRate { get; set; } = true;
+
         /// <summary>The keys of the metadata fields whose values are kept between runs.</summary>
         public List<string> RememberedMetadata { get; set; } = new() { "modeled_by" };
 
@@ -56,6 +59,12 @@ namespace NamTrainerShared
             }
 
             return options;
+        }
+
+        /// <summary>A copy whose settings can be changed. The metadata's collections are shared with this one.</summary>
+        public GuiOptions Clone()
+        {
+            return (GuiOptions)MemberwiseClone();
         }
 
         public void Save(string path)

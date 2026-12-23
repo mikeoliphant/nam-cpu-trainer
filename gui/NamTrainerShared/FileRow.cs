@@ -69,6 +69,7 @@ namespace NamTrainerShared
         public string FilePath
         {
             get { return pathBox.GetText().Trim().Trim('"'); }
+            set { pathBox.SetText(value); }
         }
 
         void Select(string typeName, string extension)
