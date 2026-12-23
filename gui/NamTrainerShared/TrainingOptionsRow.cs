@@ -13,9 +13,26 @@ namespace NamTrainerShared
     /// </summary>
     public class TrainingOptionsRow : HorizontalStack
     {
+        // Every channel count the trainer supports, and NAM's standard packed A2
+        static readonly List<(string Text, string Value)> channelChoices = new()
+        {
+            ("1 channel", "1"),
+            ("2 channels", "2"),
+            ("3 channels", "3"),
+            ("4 channels", "4"),
+            ("8 channels", "8"),
+            ("16 channels", "16"),
+            ("Packed (3 + 8)", "3,8")
+        };
+
+        // Auto: a discrete GPU in the trainer's GPU builds if there is one, otherwise the CPU
+        static readonly List<(string Text, string Value)> trainOnChoices = new() { ("Auto", "auto"), ("GPU", "gpu"), ("CPU", "cpu") };
+
         readonly GuiOptions options;
         readonly Action changedAction;
+        readonly DropDown<string> channelsDropDown;
         readonly TextBox epochsBox;
+        readonly DropDown<string> trainOnDropDown;
 
         /// <param name="metadata">The metadata to start with: the remembered fields, and any for this session only.</param>
         /// <param name="changedAction">Called when the options or the metadata changed, to save them.</param>
@@ -24,39 +41,19 @@ namespace NamTrainerShared
             this.options = options;
             this.changedAction = changedAction;
 
-            Metadata = metadata;
-
             HorizontalAlignment = EHorizontalAlignment.Stretch;
 
             // Each control right after its label. The drop-downs and the button are stretched, to be as high as the box
             ChildSpacing = 10;
 
-            DropDown<string> channelsDropDown = new DropDown<string>()
+            channelsDropDown = new DropDown<string>()
             {
                 HorizontalAlignment = EHorizontalAlignment.Left,
                 VerticalAlignment = EVerticalAlignment.Stretch,
-                DesiredWidth = 200
+                DesiredWidth = 172
             };
 
-            // Every channel count the trainer supports, and NAM's standard packed A2
-            List<(string, string)> channelChoices = new()
-            {
-                ("1 channel", "1"),
-                ("2 channels", "2"),
-                ("3 channels", "3"),
-                ("4 channels", "4"),
-                ("8 channels", "8"),
-                ("16 channels", "16"),
-                ("Packed (3 + 8)", "3,8")
-            };
-
-            int selected = channelChoices.FindIndex(c => c.Item2 == options.Channels);
-
-            // An unknown saved value gets the trainer's default, the packed model
-            if (selected < 0)
-                selected = channelChoices.FindIndex(c => c.Item2 == "3,8");
-
-            channelsDropDown.SetItems(channelChoices, select: selected);
+            channelsDropDown.SetItems(channelChoices);
 
             channelsDropDown.SelectAction = delegate
             {
@@ -68,26 +65,19 @@ namespace NamTrainerShared
             epochsBox = new TextBox(6)
             {
                 HorizontalAlignment = EHorizontalAlignment.Left,
-                DesiredWidth = 100,
+                DesiredWidth = 70,
                 Prompt = "Epochs",
                 EnterAction = delegate { ReadEpochs(showError: true); }
             };
 
-            epochsBox.SetText(options.Epochs.ToString());
-
-            DropDown<string> trainOnDropDown = new DropDown<string>()
+            trainOnDropDown = new DropDown<string>()
             {
                 HorizontalAlignment = EHorizontalAlignment.Left,
                 VerticalAlignment = EVerticalAlignment.Stretch,
-                DesiredWidth = 120
+                DesiredWidth = 86
             };
 
-            // Auto: a discrete GPU in the trainer's GPU builds if there is one, otherwise the CPU
-            List<(string, string)> trainOnChoices = new() { ("Auto", "auto"), ("GPU", "gpu"), ("CPU", "cpu") };
-
-            int trainOnSelected = trainOnChoices.FindIndex(c => c.Item2 == options.TrainOn);
-
-            trainOnDropDown.SetItems(trainOnChoices, select: Math.Max(trainOnSelected, 0));
+            trainOnDropDown.SetItems(trainOnChoices);
 
             trainOnDropDown.SelectAction = delegate
             {
@@ -112,13 +102,39 @@ namespace NamTrainerShared
                 ToolTip = "Name, author, gear and levels, written to the trained model",
                 ClickAction = EditMetadata
             });
+
+            ShowOptions(metadata);
         }
+
+        /// <summary>
+        /// Whether the metadata popup lets the user choose which fields to remember. Turn it off where all of them are kept: then
+        /// only <see cref="Metadata"/> changes, not the options' remembered fields.
+        /// </summary>
+        public bool CanRememberMetadata { get; init; } = true;
 
         /// <summary>
         /// The metadata for the models trained, by key: the remembered fields (also in the options), and those for this session
         /// only. A change makes a new dictionary.
         /// </summary>
         public Dictionary<string, string> Metadata { get; private set; }
+
+        /// <summary>Shows the options' values, when something else has changed them, and takes new metadata.</summary>
+        public void ShowOptions(Dictionary<string, string> metadata)
+        {
+            Metadata = metadata;
+
+            int channels = channelChoices.FindIndex(c => c.Value == options.Channels);
+
+            // An unknown saved value gets the trainer's default, the packed model
+            if (channels < 0)
+                channels = channelChoices.FindIndex(c => c.Value == "3,8");
+
+            channelsDropDown.SelectIndex(channels);
+
+            epochsBox.SetText(options.Epochs.ToString());
+
+            trainOnDropDown.SelectIndex(Math.Max(trainOnChoices.FindIndex(c => c.Value == options.TrainOn), 0));
+        }
 
         void AddLabel(string text, float space)
         {
@@ -151,7 +167,7 @@ namespace NamTrainerShared
 
         void EditMetadata()
         {
-            MetadataDialog dialog = new MetadataDialog(Metadata, options.RememberedMetadata, SetMetadata);
+            MetadataDialog dialog = new MetadataDialog(Metadata, CanRememberMetadata ? options.RememberedMetadata : null, SetMetadata);
 
             Layout.Current.ShowPopup(dialog, closeOnOutsideClick: false, dimBehind: true);
         }
@@ -159,6 +175,15 @@ namespace NamTrainerShared
         // Takes the metadata from the dialog, with only the remembered fields' values in the options
         void SetMetadata(Dictionary<string, string> values, List<string> remembered)
         {
+            if (!CanRememberMetadata)
+            {
+                Metadata = values;
+
+                changedAction();
+
+                return;
+            }
+
             Dictionary<string, string> rememberedValues = new();
 
             foreach (string key in remembered)

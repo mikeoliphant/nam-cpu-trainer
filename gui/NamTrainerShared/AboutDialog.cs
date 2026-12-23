@@ -59,7 +59,8 @@ namespace NamTrainerShared
             };
         }
 
-        static void OpenUrl(string url)
+        /// <summary>Opens a web page in the default browser, with a popup if that fails.</summary>
+        public static void OpenUrl(string url)
         {
             try
             {

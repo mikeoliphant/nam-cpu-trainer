@@ -16,7 +16,7 @@ namespace NamTrainerShared
 
         /// <summary>
         /// The most recently built trainer: the saved one, one in the folder (as in a release), or one in a build folder
-        /// above it (when run from the source tree). Null if there is none.
+        /// above it (when run from the source tree). If there is none, an installed one (<see cref="FindInstalled"/>), or null.
         /// </summary>
         /// <param name="savedPath">The trainer used before, or null.</param>
         /// <param name="folder">The folder of the program looking for it.</param>
@@ -56,7 +56,34 @@ namespace NamTrainerShared
                 }
             }
 
-            return newest;
+            return newest ?? FindInstalled();
+        }
+
+        /// <summary>
+        /// The trainer where its Windows installer puts it by default, for everyone or for the current user, or null. There
+        /// is no such place on other systems.
+        /// </summary>
+        public static string FindInstalled()
+        {
+            if (!OperatingSystem.IsWindows())
+                return null;
+
+            string[] programFolders =
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs")
+            };
+
+            foreach (string programFolder in programFolders)
+            {
+                // As in dist/nam-cpu-trainer.iss
+                string path = Path.Combine(programFolder, "nam-cpu-trainer", TrainerExeName);
+
+                if (File.Exists(path))
+                    return path;
+            }
+
+            return null;
         }
     }
 }
