@@ -8,6 +8,10 @@
 		<Nullable>disable</Nullable>
 	</PropertyGroup>
 	<ItemGroup>
+		<!-- For LogoButton. The file stays with the GUI's icons: the README shows it from there -->
+		<EmbeddedResource Include="..\NamTrainerGui\Logo.png" LogicalName="NamTrainerShared.Logo.png" />
+	</ItemGroup>
+	<ItemGroup>
 		<PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.1" />
 	</ItemGroup>
 </Project>

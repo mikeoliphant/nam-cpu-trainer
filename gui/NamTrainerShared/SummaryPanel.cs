@@ -12,9 +12,9 @@ namespace NamTrainerShared
     /// <summary>
     /// Shows a <see cref="TrainingSummary"/>: the run's settings and elapsed time, and a row of progress per model.
     /// </summary>
-    public class SummaryPanel : Section
+    public class SummaryPanel : PanelSection
     {
-        const float ColumnGap = 16;
+        const float ColumnGap = 12;
 
         static readonly string[] headers = { "Model", "Status", "Epoch", "Epoch time", "Time", "Loss", "ESR", "Best ESR (epoch)" };
 

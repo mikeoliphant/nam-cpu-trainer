@@ -49,10 +49,10 @@ namespace NamTrainerShared
 
             pathStack.Children.Add(pathBox);
 
-            // At the right edge of the window
+            // At the right edge of the window, as high as the box
             pathStack.Children.Add(new TextButton("Select")
             {
-                VerticalAlignment = EVerticalAlignment.Center,
+                VerticalAlignment = EVerticalAlignment.Stretch,
                 ClickAction = delegate { Select(typeName, extension); }
             });
         }

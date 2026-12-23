@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using NamTrainerShared;
 using UILayout;
@@ -14,6 +15,16 @@ namespace NamTrainerGui
     /// </summary>
     public class MainInterface : VerticalStack
     {
+        const string ProgramName = "NAM CPU Trainer";
+
+        const float LogoHeight = 96;
+
+        // The same for "Train" and "Stop", so nothing moves when it changes
+        const float TrainButtonWidth = 100;
+
+        // How often to check whether the files are there, while nothing runs
+        const long CheckMilliseconds = 100;
+
         string saveFile;
 
         GuiOptions options;
@@ -36,11 +47,24 @@ namespace NamTrainerGui
         SummaryPanel summaryPanel;
         GraphPanel graphPanel;
 
-        TextButton trainButton;
+        ActionButton trainButton;
         TextButton benchmarkButton;
         TextButton tuneButton;
         TextButton copyReportButton;
-        TextBlock statusText;
+        FittedTextBlock statusText;
+        LevelBar progressBar;
+
+        // How the last run ended: null before the first, and once a path changes after it
+        string lastStatus;
+
+        // The paths when their files were last looked for, and whether they were there
+        string checkedInputPath;
+        string checkedOutputPath;
+        string checkedTrainerPath;
+        bool haveInput;
+        bool haveOutput;
+        bool haveTrainer;
+        long nextCheckTime;
 
         // Runs the trainer: this only shows what it's doing
         readonly TrainerRunner runner = new();
@@ -68,18 +92,20 @@ namespace NamTrainerGui
 
             LoadOptions(settingsPath);
 
+            Children.Add(RunSection());
+
             Children.Add(SettingsSection());
 
             Children.Add(summaryPanel = new SummaryPanel());
 
             Children.Add(graphPanel = new GraphPanel());
 
-            Children.Add(new Section(logPanel = new LogPanel())
+            Children.Add(new PanelSection(logPanel = new LogPanel())
             {
                 VerticalAlignment = EVerticalAlignment.Stretch
             });
 
-            Children.Add(ButtonRow());
+            ShowReady();
         }
 
         void LoadOptions(string settingsPath)
@@ -131,10 +157,84 @@ namespace NamTrainerGui
 
             stack.Children.Add(optionsRow = new TrainingOptionsRow(options, new Dictionary<string, string>(options.Metadata), SaveOptions));
 
-            return new Section(stack)
+            return new PanelSection(stack)
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch
             };
+        }
+
+        // The logo, then what to run and how it's going, then the other buttons
+        UIElement RunSection()
+        {
+            HorizontalStack header = new HorizontalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 20
+            };
+
+            header.Children.Add(new LogoButton(LogoHeight)
+            {
+                ToolTip = "About " + ProgramName,
+                ClickAction = ShowAbout
+            });
+
+            VerticalStack runStack = new VerticalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch
+            };
+            header.Children.Add(runStack);
+
+            runStack.Children.Add(ButtonRow());
+
+            // The room left under the buttons, with the status centered in it
+            Dock statusDock = new Dock()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch
+            };
+            runStack.Children.Add(statusDock);
+
+            VerticalStack statusStack = new VerticalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Center,
+                ChildSpacing = 4
+            };
+            statusDock.Children.Add(statusStack);
+
+            statusStack.Children.Add(statusText = new FittedTextBlock()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                RequestTextWidth = false
+            });
+
+            statusStack.Children.Add(progressBar = new LevelBar()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch
+            });
+
+            VerticalStack sideButtons = new VerticalStack()
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                ChildSpacing = 8
+            };
+            header.Children.Add(sideButtons);
+
+            sideButtons.Children.Add(new TextButton("Open Folder")
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ToolTip = "Open the output file's folder, where the model is written",
+                ClickAction = OpenFolder
+            });
+
+            sideButtons.Children.Add(new TextButton("About")
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ClickAction = ShowAbout
+            });
+
+            return new PanelSection(header);
         }
 
         UIElement ButtonRow()
@@ -142,11 +242,13 @@ namespace NamTrainerGui
             HorizontalStack buttonStack = new HorizontalStack()
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Top,
                 ChildSpacing = 10
             };
 
-            trainButton = new TextButton("Train")
+            trainButton = new ActionButton("Train", "Stop")
             {
+                DesiredWidth = TrainButtonWidth,
                 ClickAction = delegate { StartOrStop(ETrainerRun.Train); }
             };
             buttonStack.Children.Add(trainButton);
@@ -174,26 +276,35 @@ namespace NamTrainerGui
             };
             buttonStack.Children.Add(copyReportButton);
 
-            // Stretched, to have the button after it at the right edge
-            statusText = new TextBlock("")
-            {
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                VerticalAlignment = EVerticalAlignment.Center
-            };
-            buttonStack.Children.Add(statusText);
-
-            buttonStack.Children.Add(new TextButton("About")
-            {
-                ClickAction = ShowAbout
-            });
-
             return buttonStack;
+        }
+
+        void OpenFolder()
+        {
+            string folder = FileRow.FolderOf(outputRow.FilePath);
+
+            if (!Directory.Exists(folder))
+            {
+                Layout.Current.ShowContinuePopup("Please select the output file first: this opens its folder.");
+
+                return;
+            }
+
+            try
+            {
+                // The system's file manager (xdg-open on Linux)
+                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Layout.Current.ShowContinuePopup("Couldn't open the folder: " + ex.Message);
+            }
         }
 
         void ShowAbout()
         {
-            Layout.Current.ShowPopup(new AboutDialog("NAM CPU Trainer", typeof(MainInterface).Assembly, "https://github.com/mikeoliphant/nam-cpu-trainer",
-                "Licensed under the GNU General Public License v3. It comes with no warranty."));
+            Layout.Current.ShowPopup(new AboutDialog(ProgramName, typeof(MainInterface).Assembly, "https://github.com/mikeoliphant/nam-cpu-trainer",
+                "Licensed under the GNU General Public License v3. It comes with no warranty."), closeOnOutsideClick: false, dimBehind: true);
         }
 
         void PathsChanged()
@@ -205,9 +316,50 @@ namespace NamTrainerGui
 
         void SetStatus(string text)
         {
+            lastStatus = text;
             statusText.Text = text;
 
             UpdateContentLayout();
+        }
+
+        // What training needs before it can start, or null
+        string MissingText()
+        {
+            // Only when a path changes: on a network drive, looking can take long
+            CheckFile(inputRow, ref checkedInputPath, ref haveInput);
+            CheckFile(outputRow, ref checkedOutputPath, ref haveOutput);
+            CheckFile(trainerRow, ref checkedTrainerPath, ref haveTrainer);
+
+            if (!haveInput)
+                return "Select the input file first";
+
+            if (!haveOutput)
+                return "Select the output file first";
+
+            return haveTrainer ? null : "Select the nam-cpu-trainer program first";
+        }
+
+        void CheckFile(FileRow row, ref string checkedPath, ref bool exists)
+        {
+            string path = row.FilePath;
+
+            if (path == checkedPath)
+                return;
+
+            checkedPath = path;
+            exists = File.Exists(path);
+
+            lastStatus = null;
+        }
+
+        // While nothing runs: whether training can start, and how the last run ended
+        void ShowReady()
+        {
+            string missing = MissingText();
+
+            trainButton.State = (missing == null) ? EActionState.Ready : EActionState.Unavailable;
+
+            statusText.Text = lastStatus ?? missing ?? "Ready to train";
         }
 
         // Takes the paths typed in and saves them (they're checked when training starts)
@@ -224,9 +376,24 @@ namespace NamTrainerGui
         {
             if (runner.IsRunning)
             {
-                StopTraining();
+                // Train is dimmed during the others
+                if (run == runner.CurrentRun)
+                    StopTraining();
 
                 return;
+            }
+
+            if (run == ETrainerRun.Train)
+            {
+                // Looks for the files again: one may have been put in place, or removed, since
+                checkedInputPath = null;
+                checkedOutputPath = null;
+                checkedTrainerPath = null;
+
+                ShowReady();
+
+                if (trainButton.State != EActionState.Ready)
+                    return;
             }
 
             trainAfterTuning = false;
@@ -332,18 +499,16 @@ namespace NamTrainerGui
 
             ShowCopyReportButton();
 
-            // The button that started it stops it, and the others are hidden until it's done
-            TextButton runButton = run switch
-            {
-                ETrainerRun.Benchmark => benchmarkButton,
-                ETrainerRun.Tune => tuneButton,
-                _ => trainButton
-            };
+            // The button that started it stops it. Until it's done, Train is dimmed for the others, and they're hidden.
+            trainButton.State = (run == ETrainerRun.Train) ? EActionState.Running : EActionState.Unavailable;
 
-            foreach (TextButton button in new[] { trainButton, benchmarkButton, tuneButton })
-                button.Visible = (button == runButton);
+            benchmarkButton.Visible = (run == ETrainerRun.Benchmark);
+            tuneButton.Visible = (run == ETrainerRun.Tune);
 
-            runButton.Text = "Stop";
+            if (run == ETrainerRun.Benchmark)
+                benchmarkButton.Text = "Stop";
+            else if (run == ETrainerRun.Tune)
+                tuneButton.Text = "Stop";
 
             SetStatus(run switch
             {
@@ -465,6 +630,8 @@ namespace NamTrainerGui
 
                 graphPanel.Refresh(summary);
 
+                progressBar.Value = summary.Progress;
+
                 if ((summary.TrainerVersion != shownTrainerVersion) || (summary.TrainerCopyright != shownTrainerCopyright))
                 {
                     shownTrainerVersion = summary.TrainerVersion;
@@ -480,11 +647,21 @@ namespace NamTrainerGui
 
             if (changes.HasFlag(ETrainerChanges.Log))
                 logPanel.ShowEnd(runner.LogLines);
+
+            if (!runner.IsRunning && (Environment.TickCount64 >= nextCheckTime))
+            {
+                nextCheckTime = Environment.TickCount64 + CheckMilliseconds;
+
+                ShowReady();
+            }
         }
 
         void TrainingFinished()
         {
             bool succeeded = (runner.ExitCode == 0);
+
+            // Before the status: a path changed during the run would clear it
+            ShowReady();
 
             SetStatus(runner.CurrentRun switch
             {
@@ -501,11 +678,9 @@ namespace NamTrainerGui
 
             ShowCopyReportButton();
 
-            trainButton.Text = "Train";
             benchmarkButton.Text = "Benchmark";
             tuneButton.Text = "Tune";
 
-            trainButton.Visible = true;
             benchmarkButton.Visible = true;
             tuneButton.Visible = true;
 

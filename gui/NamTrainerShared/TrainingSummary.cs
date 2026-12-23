@@ -91,6 +91,28 @@ namespace NamTrainerShared
         /// <summary>The model being trained, or the last one trained; null before the first.</summary>
         public ModelProgress CurrentModel => current;
 
+        /// <summary>How much of the run is done, over all its models, from 0 to 1. Stays 0 without epochs (Tune).</summary>
+        public float Progress
+        {
+            get
+            {
+                if (Models.Count == 0)
+                    return 0;
+
+                float done = 0;
+
+                foreach (ModelProgress model in Models)
+                {
+                    if (model.State == EModelState.Done)
+                        done += 1;
+                    else if (MaxEpochs > 0)
+                        done += Math.Min((float)model.Epoch / MaxEpochs, 1);
+                }
+
+                return done / Models.Count;
+            }
+        }
+
         public void Clear()
         {
             Models.Clear();

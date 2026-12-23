@@ -28,13 +28,13 @@ namespace NamTrainerShared
 
             HorizontalAlignment = EHorizontalAlignment.Stretch;
 
-            // Each control right after its label
+            // Each control right after its label. The drop-downs and the button are stretched, to be as high as the box
             ChildSpacing = 10;
 
             DropDown<string> channelsDropDown = new DropDown<string>()
             {
                 HorizontalAlignment = EHorizontalAlignment.Left,
-                VerticalAlignment = EVerticalAlignment.Center,
+                VerticalAlignment = EVerticalAlignment.Stretch,
                 DesiredWidth = 200
             };
 
@@ -78,7 +78,7 @@ namespace NamTrainerShared
             DropDown<string> trainOnDropDown = new DropDown<string>()
             {
                 HorizontalAlignment = EHorizontalAlignment.Left,
-                VerticalAlignment = EVerticalAlignment.Center,
+                VerticalAlignment = EVerticalAlignment.Stretch,
                 DesiredWidth = 120
             };
 
@@ -107,7 +107,7 @@ namespace NamTrainerShared
 
             Children.Add(new TextButton("Metadata...")
             {
-                VerticalAlignment = EVerticalAlignment.Center,
+                VerticalAlignment = EVerticalAlignment.Stretch,
                 Margin = new LayoutPadding(20, 0, 0, 0),
                 ToolTip = "Name, author, gear and levels, written to the trained model",
                 ClickAction = EditMetadata

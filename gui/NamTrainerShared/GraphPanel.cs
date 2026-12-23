@@ -12,7 +12,7 @@ namespace NamTrainerShared
     /// shows and its vertical range (zero to the value at its top). As high as the graph's usual height, or stretched: the
     /// graph then takes the room there is.
     /// </summary>
-    public class GraphPanel : Section
+    public class GraphPanel : PanelSection
     {
         ProgressGraph graph;
         TextBlock titleText;
