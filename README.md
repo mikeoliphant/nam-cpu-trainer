@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="gui/Logo.png" alt="" width="140" align="center">&nbsp;
+  <img src="gui/NamTrainerGui/Logo.png" alt="" width="140" align="center">&nbsp;
   nam-cpu-trainer
 </h1>
 

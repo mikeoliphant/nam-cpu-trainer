@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!--
+	  What programs that run nam-cpu-trainer share (its GUI, and the capture plugin, which is in a repository of its own):
+	  running the trainer and reading its output (TrainerRunner, no UI), and the UILayout panels that show it.
+	-->
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<Nullable>disable</Nullable>
+	</PropertyGroup>
+	<ItemGroup>
+		<PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.1" />
+	</ItemGroup>
+</Project>

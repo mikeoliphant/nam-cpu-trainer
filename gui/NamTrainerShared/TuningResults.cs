@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
     /// The results nam-cpu-trainer's --tune saves (tuning.json, in the folder the GUI's settings are usually in).

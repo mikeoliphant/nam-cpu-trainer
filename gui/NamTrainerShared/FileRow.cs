@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
+// SPDX-License-Identifier: GPL-3.0-only
+
+using System;
+using System.IO;
+using UILayout;
+
+namespace NamTrainerShared
+{
+    /// <summary>
+    /// A labeled row for a file's path, which can be typed or chosen with its Select button.
+    /// </summary>
+    public class FileRow : HorizontalStack
+    {
+        // The most characters the box takes
+        const int MaxPathLength = 1024;
+
+        readonly TextBox pathBox;
+
+        /// <param name="typeName">What the file dialog calls this type of file.</param>
+        /// <param name="extension">The type's file extension, without the dot.</param>
+        public FileRow(string label, string path, string typeName, string extension)
+        {
+            HorizontalAlignment = EHorizontalAlignment.Stretch;
+            ChildSpacing = 10;
+
+            Children.Add(new TextBlock(label)
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                DesiredWidth = 220
+            });
+
+            HorizontalStack pathStack = new HorizontalStack()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 10
+            };
+            Children.Add(pathStack);
+
+            pathBox = new TextBox(MaxPathLength)
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Center,
+                Prompt = "(none)",
+                EnterAction = delegate { ChangedAction?.Invoke(); }
+            };
+
+            pathBox.SetText(path);
+
+            pathStack.Children.Add(pathBox);
+
+            // At the right edge of the window
+            pathStack.Children.Add(new TextButton("Select")
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                ClickAction = delegate { Select(typeName, extension); }
+            });
+        }
+
+        /// <summary>
+        /// Called when a file is selected, or Enter pressed. A path typed without Enter is only in <see cref="FilePath"/>.
+        /// </summary>
+        public Action ChangedAction { get; set; }
+
+        /// <summary>Gives the folder the file dialog starts in when there is no path yet (it may return null).</summary>
+        public Func<string> DefaultFolder { get; set; }
+
+        /// <summary>The path in the box, without surrounding spaces or quotes (as in a path copied with Windows' "Copy as path").</summary>
+        public string FilePath
+        {
+            get { return pathBox.GetText().Trim().Trim('"'); }
+        }
+
+        void Select(string typeName, string extension)
+        {
+            string path = Layout.Current.GetFile(FolderOf(FilePath) ?? DefaultFolder?.Invoke(), typeName, extension);
+
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            pathBox.SetText(path);
+
+            ChangedAction?.Invoke();
+        }
+
+        /// <summary>The path's folder, or null if there is no path.</summary>
+        public static string FolderOf(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+
+            return Path.GetDirectoryName(path);
+        }
+    }
+}

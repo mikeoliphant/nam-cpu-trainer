@@ -27,8 +27,8 @@ jobs:
       - name: Version
         id: version
         run: |
-          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' gui/NamTrainerGui.csproj)
-          [ -n "$version" ] || { echo "::error::No <Version> in gui/NamTrainerGui.csproj"; exit 1; }
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' gui/NamTrainerGui/NamTrainerGui.csproj)
+          [ -n "$version" ] || { echo "::error::No <Version> in gui/NamTrainerGui/NamTrainerGui.csproj"; exit 1; }
 
           echo "Version $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -85,7 +85,7 @@ jobs:
     # it finds there. Its native libraries and licenses go in gui/, where it loads them from.
     - name: Build GUI
       run: |
-        dotnet publish gui/NamTrainerGui.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=None -o stage/nam-cpu-trainer/gui
+        dotnet publish gui/NamTrainerGui/NamTrainerGui.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=None -o stage/nam-cpu-trainer/gui
         mv stage/nam-cpu-trainer/gui/NamTrainerGui stage/nam-cpu-trainer/
         bash .github/scripts/gui-licenses.sh linux-x64 stage/nam-cpu-trainer/gui
 
@@ -144,7 +144,7 @@ jobs:
     - name: Build GUI
       shell: bash
       run: |
-        dotnet publish gui/NamTrainerGui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=None -o stage/gui
+        dotnet publish gui/NamTrainerGui/NamTrainerGui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=None -o stage/gui
         mv stage/gui/NamTrainerGui.exe stage/
         bash .github/scripts/gui-licenses.sh win-x64 stage/gui
 

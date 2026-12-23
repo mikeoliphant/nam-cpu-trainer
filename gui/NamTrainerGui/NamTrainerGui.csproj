@@ -9,7 +9,8 @@
 		<ApplicationIcon>Icon.ico</ApplicationIcon>
 	</PropertyGroup>
 	<ItemGroup>
-		<PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.1" />
+		<!-- Brings UILayout.OpenGL -->
+		<ProjectReference Include="..\NamTrainerShared\NamTrainerShared.csproj" />
 	</ItemGroup>
 	<ItemGroup>
 		<!-- For trimmed builds: its image manifest is read with XmlSerializer (reflection), so keep all of it -->

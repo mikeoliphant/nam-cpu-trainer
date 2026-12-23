@@ -5,7 +5,7 @@ using System;
 using System.Collections.Generic;
 using UILayout;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
     /// Draws a graph of values over the epochs into a pixel buffer (straight, not premultiplied, alpha), with smooth

@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using UILayout;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
     /// One of NAM's standard metadata fields that the user fills in (the trainer writes the others, such as the date and

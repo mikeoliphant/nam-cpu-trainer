@@ -25,7 +25,7 @@ DefaultGroupName=NAM CPU Trainer
 DisableProgramGroupPage=yes
 ; For everyone (needs administrator rights) or just the current user, as chosen.
 PrivilegesRequiredOverridesAllowed=dialog
-SetupIconFile=..\gui\Icon.ico
+SetupIconFile=..\gui\NamTrainerGui\Icon.ico
 UninstallDisplayIcon={app}\NamTrainerGui.exe
 UninstallDisplayName=NAM CPU Trainer
 LicenseFile=..\LICENSE

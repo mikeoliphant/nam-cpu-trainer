@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using UILayout;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
     /// A graph of a loss over the epochs, drawn into an image of its own at the screen's pixel size. Zero is at the

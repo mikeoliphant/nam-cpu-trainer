@@ -7,7 +7,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using UILayout;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
     /// Shows a <see cref="TrainingSummary"/>: the run's settings and elapsed time, and a row of progress per model.

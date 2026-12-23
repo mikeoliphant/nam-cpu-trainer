@@ -5,7 +5,7 @@ using System;
 using System.Globalization;
 using UILayout;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
     /// The validation loss per epoch of the model being trained (or the last one trained), as a graph, with what it

@@ -14,7 +14,7 @@ set -euo pipefail
 dir=$1
 out=$(mktemp -d)
 
-dotnet publish gui/NamTrainerGui.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=None -o "$out"
+dotnet publish gui/NamTrainerGui/NamTrainerGui.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=None -o "$out"
 
 # Apple Silicon only runs signed code. What's already signed (as .NET does on a Mac) stays as it is.
 for file in "$out"/NamTrainerGui "$out"/*.dylib; do

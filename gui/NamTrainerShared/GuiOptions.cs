@@ -7,7 +7,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     // The JSON code for GuiOptions, generated at build time: reflection doesn't survive trimming
     [JsonSourceGenerationOptions(WriteIndented = true)]
@@ -46,7 +46,16 @@ namespace NamTrainerGui
 
         public static GuiOptions Load(string path)
         {
-            return JsonSerializer.Deserialize(File.ReadAllText(path), GuiOptionsContext.Default.GuiOptions);
+            GuiOptions options = JsonSerializer.Deserialize(File.ReadAllText(path), GuiOptionsContext.Default.GuiOptions);
+
+            // Null if the file says so
+            if (options != null)
+            {
+                options.RememberedMetadata ??= new();
+                options.Metadata ??= new();
+            }
+
+            return options;
         }
 
         public void Save(string path)

@@ -27,7 +27,7 @@ resources="$app/Contents/Resources"
 mkdir -p "$code" "$resources/licenses"
 
 cp "$dir/NamTrainerGui" "$dir/nam-cpu-trainer" "$dir/nam-eval" "$dir"/*.dylib "$code/"
-cp gui/Icon.icns "$dir/LICENSE" "$dir/THIRD-PARTY-NOTICES.txt" "$resources/"
+cp gui/NamTrainerGui/Icon.icns "$dir/LICENSE" "$dir/THIRD-PARTY-NOTICES.txt" "$resources/"
 cp -R "$dir/licenses/." "$resources/licenses/"
 cp -R "$dir/gui/licenses/." "$resources/licenses/"
 

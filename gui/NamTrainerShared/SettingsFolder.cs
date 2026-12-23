@@ -4,7 +4,7 @@
 using System;
 using System.IO;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
     /// The folder the GUI's settings and the trainer's tuning.json are in. It must be the one the trainer uses

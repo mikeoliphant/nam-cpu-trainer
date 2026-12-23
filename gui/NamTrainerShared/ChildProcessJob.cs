@@ -6,11 +6,11 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace NamTrainerGui
+namespace NamTrainerShared
 {
     /// <summary>
-    /// Ties child processes to the GUI's lifetime on Windows: they go in a job object that kills them when its last
-    /// handle closes. The GUI holds that handle until it exits, and Windows closes it however the GUI ends (stopped in
+    /// Ties child processes to this program's lifetime on Windows: they go in a job object that kills them when its last
+    /// handle closes. The program holds that handle until it exits, and Windows closes it however the program ends (stopped in
     /// the debugger, killed from Task Manager, crashed), so a trainer can't outlive it. Does nothing elsewhere.
     /// </summary>
     public static class ChildProcessJob
@@ -22,7 +22,7 @@ namespace NamTrainerGui
         static IntPtr jobHandle;
 
         /// <summary>
-        /// Puts a started process in the job. A failure only means the process could outlive the GUI, so it's
+        /// Puts a started process in the job. A failure only means the process could outlive the program, so it's
         /// returned as a message (null when it worked) rather than thrown.
         /// </summary>
         public static string Add(Process process)
