@@ -12,7 +12,7 @@ namespace NamTrainerShared
     /// <summary>
     /// Shows a <see cref="TrainingSummary"/>: the run's settings and elapsed time, and a row of progress per model.
     /// </summary>
-    public class SummaryPanel : PanelSection
+    public class SummaryPanel : Section
     {
         const float ColumnGap = 12;
 

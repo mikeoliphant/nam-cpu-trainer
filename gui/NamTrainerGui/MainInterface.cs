@@ -100,7 +100,7 @@ namespace NamTrainerGui
 
             Children.Add(graphPanel = new GraphPanel());
 
-            Children.Add(new PanelSection(logPanel = new LogPanel())
+            Children.Add(new Section(logPanel = new LogPanel())
             {
                 VerticalAlignment = EVerticalAlignment.Stretch
             });
@@ -157,7 +157,7 @@ namespace NamTrainerGui
 
             stack.Children.Add(optionsRow = new TrainingOptionsRow(options, new Dictionary<string, string>(options.Metadata), SaveOptions));
 
-            return new PanelSection(stack)
+            return new Section(stack)
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch
             };
@@ -234,7 +234,7 @@ namespace NamTrainerGui
                 ClickAction = ShowAbout
             });
 
-            return new PanelSection(header);
+            return new Section(header);
         }
 
         UIElement ButtonRow()
