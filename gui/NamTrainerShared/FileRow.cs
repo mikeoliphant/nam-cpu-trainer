@@ -8,7 +8,7 @@ using UILayout;
 namespace NamTrainerShared
 {
     /// <summary>
-    /// A labeled row for a file's path, which can be typed or chosen with its Select button.
+    /// A labeled row for a file's path, which can be typed or chosen with the button after it.
     /// </summary>
     public class FileRow : HorizontalStack
     {
@@ -19,7 +19,9 @@ namespace NamTrainerShared
 
         /// <param name="typeName">What the file dialog calls this type of file.</param>
         /// <param name="extension">The type's file extension, without the dot.</param>
-        public FileRow(string label, string path, string typeName, string extension)
+        /// <param name="selectIcon">The name of an image for the button that chooses a file, or null for "Select". To be
+        /// Icons.FileOpen everywhere once the UILayout package used here has it (after 0.2.0-preview.1).</param>
+        public FileRow(string label, string path, string typeName, string extension, string selectIcon = null)
         {
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             ChildSpacing = 10;
@@ -50,11 +52,12 @@ namespace NamTrainerShared
             pathStack.Children.Add(pathBox);
 
             // At the right edge of the window, as high as the box
-            pathStack.Children.Add(new TextButton("Select")
-            {
-                VerticalAlignment = EVerticalAlignment.Stretch,
-                ClickAction = delegate { Select(typeName, extension); }
-            });
+            FrameButton selectButton = (selectIcon != null) ? new ImageButton(selectIcon) { ToolTip = "Select File" } : new TextButton("Select");
+
+            selectButton.VerticalAlignment = EVerticalAlignment.Stretch;
+            selectButton.ClickAction = delegate { Select(typeName, extension); };
+
+            pathStack.Children.Add(selectButton);
         }
 
         /// <summary>
