@@ -5,16 +5,22 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace NamTrainerGui
 {
+    // The JSON code for GuiOptions, generated at build time: reflection doesn't survive trimming
+    [JsonSourceGenerationOptions(WriteIndented = true)]
+    [JsonSerializable(typeof(GuiOptions))]
+    partial class GuiOptionsContext : JsonSerializerContext
+    {
+    }
+
     /// <summary>
     /// The settings the app remembers between runs.
     /// </summary>
     public class GuiOptions
     {
-        static readonly JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
-
         public string TrainerPath { get; set; } = "";
         public string InputPath { get; set; } = "";
         public string OutputPath { get; set; } = "";
@@ -40,12 +46,12 @@ namespace NamTrainerGui
 
         public static GuiOptions Load(string path)
         {
-            return JsonSerializer.Deserialize<GuiOptions>(File.ReadAllText(path), jsonOptions);
+            return JsonSerializer.Deserialize(File.ReadAllText(path), GuiOptionsContext.Default.GuiOptions);
         }
 
         public void Save(string path)
         {
-            File.WriteAllText(path, JsonSerializer.Serialize(this, jsonOptions));
+            File.WriteAllText(path, JsonSerializer.Serialize(this, GuiOptionsContext.Default.GuiOptions));
         }
     }
 }

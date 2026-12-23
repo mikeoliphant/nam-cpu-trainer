@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
 # SPDX-License-Identifier: GPL-3.0-only
 
-# Publishes the GUI for Apple Silicon into <dir>, next to the trainer: a self-contained single file (so it doesn't need
-# .NET installed) with its native libraries beside it, where .NET looks for them, and its licenses in
+# Publishes the GUI for Apple Silicon into <dir>, next to the trainer: a self-contained, trimmed single file (so it
+# doesn't need .NET installed) with its native libraries beside it, where .NET looks for them, and its licenses in
 # <dir>/gui.
 #
 # Usage: publish-mac-gui.sh <dir>
@@ -14,7 +14,7 @@ set -euo pipefail
 dir=$1
 out=$(mktemp -d)
 
-dotnet publish gui/NamTrainerGui.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o "$out"
+dotnet publish gui/NamTrainerGui.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:DebugType=None -o "$out"
 
 # Apple Silicon only runs signed code. What's already signed (as .NET does on a Mac) stays as it is.
 for file in "$out"/NamTrainerGui "$out"/*.dylib; do

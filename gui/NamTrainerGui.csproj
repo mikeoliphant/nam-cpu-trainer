@@ -11,4 +11,8 @@
 	<ItemGroup>
 		<PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.1" />
 	</ItemGroup>
+	<ItemGroup>
+		<!-- For trimmed builds: its image manifest is read with XmlSerializer (reflection), so keep all of it -->
+		<TrimmerRootAssembly Include="UILayout.OpenGL" />
+	</ItemGroup>
 </Project>
