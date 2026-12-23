@@ -204,13 +204,26 @@ namespace NamTrainerGui
             };
             buttonStack.Children.Add(copyReportButton);
 
+            // Stretched, to have the button after it at the right edge
             statusText = new TextBlock("")
             {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Center
             };
             buttonStack.Children.Add(statusText);
 
+            buttonStack.Children.Add(new TextButton("About")
+            {
+                ClickAction = ShowAbout
+            });
+
             return buttonStack;
+        }
+
+        void ShowAbout()
+        {
+            Layout.Current.ShowPopup(new AboutDialog("NAM CPU Trainer", typeof(MainInterface).Assembly, "https://github.com/mikeoliphant/nam-cpu-trainer",
+                "Licensed under the GNU General Public License v3. It comes with no warranty."));
         }
 
         void PathsChanged()
