@@ -470,12 +470,11 @@ By default the training and validation sections are those of the standard v3 NAM
 
 The input and output files must be mono and have the same sample rate (normally 48 kHz, see [Sample rates](#sample-rates)), and the output long enough for both sections (with the defaults, longer than 22 seconds). The input can be longer than the output, but not shorter. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
 
-Model "loudness" values are calculated and included in the output model.
+Model "loudness" and "gain" values are calculated and included in the output model.
 
 Current differences/limitations with respect to the standard python NAM trainer:
 
 - auto-alignment of the input/output files only works with the standard v3 input file, or a resampled copy of it (see [Capture delay](#capture-delay))
-- no "gain" value is added to the model
 
 ## Building from source
 

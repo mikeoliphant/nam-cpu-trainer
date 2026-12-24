@@ -309,6 +309,49 @@ namespace namtrain
 		return GetRMSLevel(noiseOutput.data() + receptiveField, noiseOutput.size() - receptiveField);
 	}
 
+	// The .nam "gain": how much the model compresses, from 0 (its output level follows the input's) to 1 (the same output
+	// level whatever the input's). As the standard trainer calculates it, from the output level at 11 evenly spaced input
+	// gains from 0 to 1, but on the noise MeasureLoudness uses. Some players won't load a model without it.
+	template <typename ModelTrainer>
+	inline double MeasureGain(ModelTrainer& trainer, uint32_t sampleRate = NamSampleRate)
+	{
+		constexpr size_t numLevels = 11;
+
+		size_t receptiveField = trainer.GetModel().GetReceptiveField();
+
+		std::vector<float> noise = GeneratePinkNoise(sampleRate);
+		noise.insert(noise.begin(), receptiveField, 0.0f);
+
+		std::vector<float> scaledNoise(noise.size());
+		std::vector<float> noiseOutput(noise.size());
+
+		double levelSum = 0.0;
+		double level = 0.0;
+
+		for (size_t i = 0; i < numLevels; ++i)
+		{
+			const float inputGain = (float)i / (float)(numLevels - 1);
+
+			for (size_t j = 0; j < noise.size(); ++j)
+				scaledNoise[j] = noise[j] * inputGain;
+
+			trainer.VerifyModel(scaledNoise.data(), noiseOutput.data(), scaledNoise.size());
+
+			level = std::pow(10.0, GetRMSLevel(noiseOutput.data() + receptiveField, noiseOutput.size() - receptiveField) / 20.0);
+			levelSum += level;
+		}
+
+		// The sum if every level were the full input's, and if the levels rose in a straight line from 0
+		const double maxSum = level * numLevels;
+		const double minSum = 0.5 * maxSum;
+
+		// A silent (or broken) model
+		if (!std::isfinite(levelSum) || (maxSum <= 0.0))
+			return 0.0;
+
+		return std::clamp((levelSum - minSum) / (maxSum - minSum), 0.0, 1.0);
+	}
+
 	// The current date and time as a .nam "date" object
 	inline std::string CurrentDateJson()
 	{
@@ -360,12 +403,12 @@ namespace namtrain
 	}
 
 	// Parses "key=value" metadata arguments (as given on the command line). trainerKey is the trainer's own metadata
-	// section, which can't be overridden (nor can date and loudness). Throws std::invalid_argument with a readable
+	// section, which can't be overridden (nor can date, loudness and gain). Throws std::invalid_argument with a readable
 	// message.
 	inline MetadataPairs ParseMetadata(const std::vector<std::string>& args, std::string_view trainerKey)
 	{
 		// Keys the trainer writes itself
-		const std::vector<std::string> reservedKeys = { "date", "loudness", std::string(trainerKey) };
+		const std::vector<std::string> reservedKeys = { "date", "loudness", "gain", std::string(trainerKey) };
 
 		MetadataPairs pairs;
 
@@ -434,6 +477,7 @@ namespace namtrain
 		size_t Channels = 0;
 		std::string Json;
 		double Loudness = 0;
+		double Gain = 0;
 		uint32_t SampleRate = NamSampleRate;
 	};
 
@@ -478,7 +522,7 @@ namespace namtrain
 	// With an impulse response (irTaps, starting with the current sample's tap), it is a sequential model. sampleRate is
 	// that of the capture it was trained on.
 	template <typename Model>
-	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo, const std::vector<float>& irTaps = {}, ActivationType activationType = ActivationType::LeakyReLU,
+	inline TrainedModel A2ModelJson(size_t numChannels, const std::vector<float>& weights, double loudness, double gain, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo, const std::vector<float>& irTaps = {}, ActivationType activationType = ActivationType::LeakyReLU,
 		uint32_t sampleRate = NamSampleRate)
 	{
 		// One "activation" entry per layer
@@ -504,6 +548,7 @@ namespace namtrain
 			{"{{HEADSCALE}}", FloatToJson(weights[weights.size() - 1]) },	// full precision, so it matches the last weight
 			{"{{DATE}}", CurrentDateJson() },
 			{"{{LOUDNESS}}", std::to_string(loudness) },
+			{"{{GAIN}}", std::to_string(gain) },
 			{"{{WEIGHTS}}", WeightsToJson(weights) },
 			{"{{ACTIVATIONS}}", activationStr },
 			{"{{TRAINER_INFO}}", TrainerInfoJson(trainerInfo) }
@@ -536,6 +581,7 @@ namespace namtrain
 		model.Channels = numChannels;
 		model.Json = jsonOutStr;
 		model.Loudness = loudness;
+		model.Gain = gain;
 		model.SampleRate = sampleRate;
 
 		return model;
@@ -553,7 +599,7 @@ namespace namtrain
 
 	// A packed ("SlimmableContainer") .nam file holding the models, smallest first. A player picks the first model whose
 	// max_value is above its size setting (0 to 1), so the thresholds are spread evenly, with the largest model at 1.0.
-	// The top-level loudness and sample rate are the largest model's (all have the same sample rate). The container's metadata gets the user's metadata, and the trainer's
+	// The top-level loudness, gain and sample rate are the largest model's (all have the same sample rate). The container's metadata gets the user's metadata, and the trainer's
 	// own section as trainerKey: trainerInfo.
 	inline std::string PackedModelJson(const std::vector<TrainedModel>& models, const MetadataPairs& userMetadata, std::string_view trainerKey, const nlohmann::ordered_json& trainerInfo)
 	{
@@ -584,6 +630,7 @@ namespace namtrain
 			{"{{SAMPLE_RATE}}", SampleRateToJson(models.back().SampleRate) },
 			{"{{DATE}}", CurrentDateJson() },
 			{"{{LOUDNESS}}", std::to_string(models.back().Loudness) },
+			{"{{GAIN}}", std::to_string(models.back().Gain) },
 			{"{{TRAINER_INFO}}", TrainerInfoJson(trainerInfo) },
 			{"{{SUBMODELS}}", submodels },
 			{"{{USER_METADATA}}", MetadataToJson(userMetadata) }

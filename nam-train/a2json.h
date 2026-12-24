@@ -8,7 +8,8 @@
 constexpr std::string_view MetadataJsonData = R"(
   "metadata": {
     "date": {{DATE}},
-    "loudness": {{LOUDNESS}},{{USER_METADATA}}
+    "loudness": {{LOUDNESS}},
+    "gain": {{GAIN}},{{USER_METADATA}}
     "{{TRAINER_KEY}}": {{TRAINER_INFO}}
   },)";
 
@@ -131,7 +132,8 @@ constexpr std::string_view PackedJsonData = R"({
   "version": "0.7.0",
   "metadata": {
     "date": {{DATE}},
-    "loudness": {{LOUDNESS}},{{USER_METADATA}}
+    "loudness": {{LOUDNESS}},
+    "gain": {{GAIN}},{{USER_METADATA}}
     "{{TRAINER_KEY}}": {{TRAINER_INFO}}
   },
   "sample_rate": {{SAMPLE_RATE}},

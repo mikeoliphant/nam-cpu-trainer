@@ -390,6 +390,10 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 
 	std::cout << "Output RMS on -15dB input (\"loudness\"): " << loudnessRMS << std::endl;
 
+	double modelGain = MeasureGain(trainer, capture.SampleRate);
+
+	std::cout << "Compression, 0 to 1 (\"gain\"): " << modelGain << std::endl;
+
 	// Our own metadata section (not part of NAM's format) - enough to reproduce the model and judge its quality
 	nlohmann::ordered_json trainerInfo;
 
@@ -428,7 +432,7 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 	trainerInfo["optimizer"] = { { "lr", FloatForJson(trainer.GetLearningRate()) }, { "lr_decay", FloatForJson(trainer.GetLearningRateDecay()) }, { "segment", trainer.GetTrainingSize() }, { "mini_batch", trainer.GetMiniBatchSize() } };
 	trainerInfo["data"] = { { "train", SectionInfo(sections.TrainText, capture.TrainStart, capture.TrainFrames, capture.SampleRate) }, { "validation", SectionInfo(sections.ValidationText, capture.ValidationStart, capture.ValidationFrames, capture.SampleRate) }, { "delay", DelayInfo(sections.DelayText, capture.Delay) } };
 
-	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, TrainerKey, trainerInfo, irTaps, a2.GetActivationType(), capture.SampleRate);
+	return A2ModelJson<ModelType>(numChannels, weights, loudnessRMS, modelGain, TrainerKey, trainerInfo, irTaps, a2.GetActivationType(), capture.SampleRate);
 }
 
 // Keeps the compiler happy
