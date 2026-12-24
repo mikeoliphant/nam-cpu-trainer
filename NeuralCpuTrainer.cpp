@@ -531,9 +531,12 @@ static A2IRTrainer<Channels> MakeTrainer(ActivationType activationType, size_t n
 
 		auto gpuTrainer = MakeA2GpuTrainer<Channels>(trainer, activationType, autoMode && !tuned);
 
-		// The environment variable, for comparing, comes first
+		// The environment variables, for comparing, come first (SetWeightGradMaxSums() sees to its own)
 		if (tuned && !std::getenv("CPUGRAD_GPU_UNIFORM_WEIGHTS"))
 			gpuTrainer->SetUniformWeights(tuned->UniformWeights);
+
+		if (tuned)
+			gpuTrainer->SetWeightGradMaxSums(tuned->WeightGradMaxSums);
 
 		trainer.SetMiniBatchTrainer(std::move(gpuTrainer), autoMode);
 #else
@@ -767,6 +770,7 @@ static TuningSystem GetTuningSystem(size_t numThreads)
 
 	system.Version = NCT_VERSION_STRING;
 	system.Build = BuildDescription();
+
 	system.Cpu = CpuName();
 	system.Threads = EffectiveThreads(numThreads);
 
@@ -909,10 +913,130 @@ static constexpr double TuneSeconds = 0.75;
 // Uniform weights are only chosen if they're faster by more than the timings vary
 static constexpr double TuneMinGain = 0.02;
 
+// A single kernel's time varies more than a whole step's
+static constexpr double TuneMinKernelGain = 0.1;
+
 static void PrintTuneTime(const std::string& name, double stepMs, double validationMs, double epochSeconds)
 {
 	std::cout << std::format("  {:<22} {:8.2f} ms a step, {:7.1f} ms to validate, about {:.3f} s an epoch", name, stepMs, validationMs, epochSeconds) << std::endl;
 }
+
+#ifdef NCT_GPU
+// What each kernel takes in a step, in microseconds. (Each waits for the one before, so they add up to more than a real
+// step.) Empty if the GPU can't time them.
+template <int Channels>
+static std::map<std::string, double> TimeKernels(A2IRTrainer<Channels>& trainer, A2GpuTrainer<Channels>& gpuTrainer, const float* signal)
+{
+	std::map<std::string, double> kernels;
+
+	gpuTrainer.SetKernelTiming(true);
+
+	trainer.TimeMiniBatches(signal, signal, TuneData::TrainFrames, false, 0);
+
+	// One "reduce_partials" runs in every step
+	const auto& times = gpuTrainer.GetKernelTimes();
+	const auto steps = times.find("reduce_partials");
+
+	if (steps != times.end())
+	{
+		for (const auto& [kernel, time] : times)
+			kernels[kernel] = time.microseconds / (double)steps->second.count;
+	}
+
+	gpuTrainer.SetKernelTiming(false);
+
+	return kernels;
+}
+
+// Finds the fastest limit on the weight-gradient kernel's sums per thread, prints the times, leaves the GPU trainer using it
+// and returns it (0 for the default). On some GPUs and drivers the sums end up in memory rather than registers, which can
+// be many times slower, and fewer per thread can avoid it. That shows in the kernel's own time, so to keep --tune short,
+// whole steps aren't timed. Takes no time at sizes with too few sums for it to matter.
+template <int Channels>
+static uint32_t TuneWeightGrad(A2IRTrainer<Channels>& trainer, A2GpuTrainer<Channels>& gpuTrainer, const float* signal)
+{
+	gpuTrainer.SetWeightGradMaxSums(0);
+
+	const uint32_t defaultLimit = gpuTrainer.GetWeightGradSumLimit();
+
+	// The default first, then the lower limits that split the work differently
+	std::vector<uint32_t> limits = { 0 };
+	uint32_t tile = gpugrad::WeightGradOutTile(Channels, Channels, defaultLimit);
+
+	for (uint32_t limit : { 64u, 32u })
+	{
+		const uint32_t limitTile = gpugrad::WeightGradOutTile(Channels, Channels, limit);
+
+		if ((limit < defaultLimit) && (limitTile != tile))
+		{
+			limits.push_back(limit);
+
+			tile = limitTile;
+		}
+	}
+
+	if (limits.size() == 1)
+		return 0;
+
+	std::vector<double> kernelTimes(limits.size(), std::numeric_limits<double>::max());
+
+	// Twice each, in turn, so a passing slowdown doesn't decide it
+	for (int round = 0; round < 2; round++)
+	{
+		for (size_t i = 0; i < limits.size(); i++)
+		{
+			gpuTrainer.SetWeightGradMaxSums(limits[i]);
+
+			const std::map<std::string, double> kernels = TimeKernels<Channels>(trainer, gpuTrainer, signal);
+			const auto time = kernels.find("conv_weight_grad");
+
+			// The GPU can't time kernels
+			if (time == kernels.end())
+			{
+				gpuTrainer.SetWeightGradMaxSums(0);
+
+				return 0;
+			}
+
+			kernelTimes[i] = std::min(kernelTimes[i], time->second);
+		}
+	}
+
+	const size_t fastest = std::min_element(kernelTimes.begin(), kernelTimes.end()) - kernelTimes.begin();
+	const size_t chosen = (kernelTimes[fastest] < kernelTimes[0] * (1 - TuneMinKernelGain)) ? fastest : 0;
+
+	auto shownLimit = [&](size_t i)
+	{
+		return (i == 0) ? defaultLimit : limits[i];
+	};
+
+	std::cout << "  GPU conv_weight_grad, microseconds a step by most sums per thread: ";
+
+	for (size_t i = 0; i < limits.size(); i++)
+		std::cout << std::format("{}{}: {:.0f}", (i == 0) ? "" : ", ", shownLimit(i), kernelTimes[i]);
+
+	std::cout << " (using " << shownLimit(chosen) << ")" << std::endl;
+
+	gpuTrainer.SetWeightGradMaxSums(limits[chosen]);
+
+	// Only used if it matches the CPU. (The default is checked with the uniform weights.)
+	if (chosen > 0)
+	{
+		const MiniBatchCheck check = trainer.CheckMiniBatchTrainer(signal, signal, TuneData::TrainFrames);
+
+		if (!check.Passed())
+		{
+			std::cout << "  With " << limits[chosen] << ", the GPU doesn't match the CPU, so the default is used: " << check.Problem() << std::endl;
+
+			gpuTrainer.SetWeightGradMaxSums(0);
+
+			return 0;
+		}
+	}
+
+	return limits[chosen];
+}
+#endif
 
 // --tune for one model size: prints its times on the CPU and (with useGpu) the GPU, and returns the fastest way to train it
 template <int Channels>
@@ -952,8 +1076,12 @@ static TunedSize TuneSize(const TuneData& data, size_t numThreads, bool useGpu)
 
 		trainer.SetMiniBatchTrainer(std::move(ownedGpuTrainer));
 
+		// First, so the uniform weights are only compared with what it chooses
+		result.WeightGradMaxSums = TuneWeightGrad<Channels>(trainer, gpuTrainer, signal);
+
 		// Without uniform weights, then with them
 		double stepMs[2] = { std::numeric_limits<double>::max(), std::numeric_limits<double>::max() };
+		double gpuStepMs[2] = { std::numeric_limits<double>::max(), std::numeric_limits<double>::max() };
 		std::string checks;
 
 		for (int uniform = 0; uniform < 2; uniform++)
@@ -979,7 +1107,12 @@ static TunedSize TuneSize(const TuneData& data, size_t numThreads, bool useGpu)
 			{
 				gpuTrainer.SetUniformWeights(uniform != 0);
 
+				gpuTrainer.SetStepTiming(true);
+
 				stepMs[uniform] = std::min(stepMs[uniform], trainer.TimeMiniBatches(signal, signal, TuneData::TrainFrames, false, TuneSeconds / 2));
+				gpuStepMs[uniform] = std::min(gpuStepMs[uniform], gpuTrainer.GetGpuStepMs());
+
+				gpuTrainer.SetStepTiming(false);
 			}
 		}
 
@@ -998,29 +1131,19 @@ static TunedSize TuneSize(const TuneData& data, size_t numThreads, bool useGpu)
 			PrintTuneTime(uniform ? "GPU, uniform weights" : "GPU", stepMs[uniform], gpuValidationMs, epochs[uniform]);
 		}
 
+		// The rest of a step is the CPU's part, and waiting
+		if (gpuStepMs[0] > 0)
+			std::cout << std::format("  Of each step, {:.2f} ms is on the GPU, {:.2f} with uniform weights", gpuStepMs[0], gpuStepMs[1]) << std::endl;
+
 		std::cout << "  GPU and CPU gradients differ by " << checks << " (MSE / default loss)" << std::endl;
 
-		// What each kernel takes in a step. (Each waits for the one before, so they add up to more than a real step.)
 		std::map<std::string, double> kernels[2];
 
 		for (int uniform = 0; uniform < 2; uniform++)
 		{
 			gpuTrainer.SetUniformWeights(uniform != 0);
-			gpuTrainer.SetKernelTiming(true);
 
-			trainer.TimeMiniBatches(signal, signal, TuneData::TrainFrames, false, 0);
-
-			// One "reduce_partials" runs in every step
-			const auto& times = gpuTrainer.GetKernelTimes();
-			const auto steps = times.find("reduce_partials");
-
-			if (steps != times.end())
-			{
-				for (const auto& [kernel, time] : times)
-					kernels[uniform][kernel] = time.microseconds / (double)steps->second.count;
-			}
-
-			gpuTrainer.SetKernelTiming(false);
+			kernels[uniform] = TimeKernels<Channels>(trainer, gpuTrainer, signal);
 		}
 
 		if (!kernels[0].empty())
@@ -1034,7 +1157,12 @@ static TunedSize TuneSize(const TuneData& data, size_t numThreads, bool useGpu)
 		result.UniformWeights = (stepMs[1] < stepMs[0] * (1 - TuneMinGain));
 		result.UseGpu = (epochs[result.UniformWeights ? 1 : 0] < cpuEpoch);
 
-		std::cout << "  Fastest: " << (result.UseGpu ? (result.UniformWeights ? "GPU, uniform weights" : "GPU") : "CPU") << std::endl;
+		std::cout << "  Fastest: " << (result.UseGpu ? (result.UniformWeights ? "GPU, uniform weights" : "GPU") : "CPU");
+
+		if (result.UseGpu && (result.WeightGradMaxSums > 0))
+			std::cout << ", up to " << result.WeightGradMaxSums << " sums";
+
+		std::cout << std::endl;
 	}
 	catch (const std::exception& e)
 	{
@@ -1117,10 +1245,24 @@ static int RunTune(const std::vector<size_t>& channelSizes, size_t numThreads, c
 	std::cout << "GPU: not supported by this build" << std::endl;
 #endif
 
+	// How long it takes is in the report, to keep an eye on it as tests are added
+	using Clock = std::chrono::steady_clock;
+
+	const Clock::time_point start = Clock::now();
+	std::string sizeTimes;
+
 	const TuneData data;
 
 	for (size_t numChannels : channelSizes)
+	{
+		const Clock::time_point sizeStart = Clock::now();
+
 		tuning.Sizes[numChannels] = TuneSize(numChannels, data, numThreads, useGpu);
+
+		sizeTimes += std::format("{}{} channels {:.1f} s", (sizeTimes.empty() ? "" : ", "), numChannels, std::chrono::duration<double>(Clock::now() - sizeStart).count());
+	}
+
+	std::cout << std::endl << std::format("Tuning took {:.1f} s ({})", std::chrono::duration<double>(Clock::now() - start).count(), sizeTimes) << std::endl;
 
 	std::cout << std::endl << "=== end of report ===" << std::endl << std::endl;
 
@@ -1294,7 +1436,7 @@ int main(int argc, char* argv[])
 
 	program.add_argument("--tune")
 		.flag()
-		.help(WrapHelp("Time training on the CPU and the GPU (no other options needed), print a report, and save which is faster for each model size. Later training without --gpu or --cpu uses that. Tunes 3, 8 and 16 channels unless --channels is given; --threads is used too, and other options are ignored. The report is also useful to send with a question about speed. Run it again after changing the GPU, its driver or this program's version"));
+		.help(WrapHelp("Time training on the CPU and the GPU (no other options needed), print a report, and save which is faster for each model size. Later training without --gpu or --cpu uses that. Tunes 3 and 8 channels unless --channels is given; --threads is used too, and other options are ignored. The report is also useful to send with a question about speed. Run it again after changing the GPU, its driver or this program's version"));
 
 	program.add_argument("--tuning-file")
 		.nargs(1)
@@ -1373,7 +1515,7 @@ int main(int argc, char* argv[])
 
 		try
 		{
-			return RunTune(program.is_used("--channels") ? ParseChannels(program.get("--channels")) : std::vector<size_t>{ 3, 8, 16 }, (size_t)tuneThreads, tuningFile);
+			return RunTune(program.is_used("--channels") ? ParseChannels(program.get("--channels")) : std::vector<size_t>{ 3, 8 }, (size_t)tuneThreads, tuningFile);
 		}
 		catch (const std::invalid_argument& e)
 		{

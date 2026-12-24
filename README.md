@@ -153,11 +153,10 @@ Optional arguments:
   --tune                            Time training on the CPU and the GPU (no other options
                                     needed), print a report, and save which is faster for each
                                     model size. Later training without --gpu or --cpu uses that.
-                                    Tunes 3, 8 and 16 channels unless --channels is given;
-                                    --threads is used too, and other options are ignored. The
-                                    report is also useful to send with a question about speed. Run
-                                    it again after changing the GPU, its driver or this program's
-                                    version
+                                    Tunes 3 and 8 channels unless --channels is given; --threads
+                                    is used too, and other options are ignored. The report is also
+                                    useful to send with a question about speed. Run it again after
+                                    changing the GPU, its driver or this program's version
   --tuning-file <tuning.json>       With --tune, save the results to this file; otherwise, train
                                     with the results in it. The usual saved results are then
                                     neither used nor changed. As with those, results from a
@@ -221,7 +220,7 @@ Before training, the GPU is checked against the CPU: both compute one mini-batch
 
 `nam-cpu-trainer --gpu-check` runs that check on its own, on made-up audio, for the 3 and 8 channel models, and shows how long a mini-batch takes on the GPU and on the CPU. It needs no other options, so it's a quick way to see whether a machine's GPU works, and what to send in a bug report if it doesn't.
 
-`nam-cpu-trainer --tune` times training on the CPU and on the GPU for the 3, 8 and 16 channel models (or those given with `-c`), and saves which is faster for each. Without `--gpu` or `--cpu`, later training then uses that instead of the rule above, so an integrated GPU is used where it's faster, and the CPU where the GPU is slower. It takes about 20 seconds on a fast GPU, longer on a slow one, and is best run with nothing else busy. It also tries different ways of running the GPU code, and saves the fastest.
+`nam-cpu-trainer --tune` times training on the CPU and on the GPU for the 3 and 8 channel models (or those given with `-c`), and saves which is faster for each. Without `--gpu` or `--cpu`, later training then uses that instead of the rule above, so an integrated GPU is used where it's faster, and the CPU where the GPU is slower. It takes about 15 seconds on a fast GPU, longer on a slow one, and is best run with nothing else busy. It also tries different ways of running the GPU code, and saves the fastest.
 
 The results are kept in `tuning.json`, in the same settings folder as the GUI's (`%APPDATA%\nam-cpu-trainer` on Windows, `~/.config/nam-cpu-trainer` elsewhere). They're ignored if the GPU, its driver, the CPU, the number of threads or the trainer's version changes, so run it again then. Training prints a warning at the start when there are no results it can use for the model sizes being trained (unless it's told to use the CPU with `--cpu`, or there's no usable GPU). Delete the file to go back to the rule above.
 

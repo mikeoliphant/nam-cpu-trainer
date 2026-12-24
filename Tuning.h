@@ -33,6 +33,8 @@ struct TunedSize
 {
 	bool UseGpu = false;
 	bool UniformWeights = false;	// on the GPU: see GpuTrainingContext::SetUniformWeights()
+
+	uint32_t WeightGradMaxSums = 0;	// on the GPU: see GpuTrainingContext::SetWeightGradMaxSums()
 };
 
 struct Tuning
@@ -77,7 +79,7 @@ inline std::optional<Tuning> LoadTuning(const std::filesystem::path& path)
 		tuning.System.GpuDriver = file.at("gpu_driver");
 
 		for (const nlohmann::json& size : file.at("sizes"))
-			tuning.Sizes[size.at("channels")] = { size.at("use_gpu"), size.at("uniform_weights") };
+			tuning.Sizes[size.at("channels")] = { size.at("use_gpu"), size.at("uniform_weights"), size.value("weight_grad_max_sums", 0u) };
 
 		return tuning;
 	}
@@ -104,7 +106,7 @@ inline bool SaveTuning(const Tuning& tuning, const std::filesystem::path& path)
 	file["sizes"] = nlohmann::ordered_json::array();
 
 	for (const auto& [channels, size] : tuning.Sizes)
-		file["sizes"].push_back({ { "channels", channels }, { "use_gpu", size.UseGpu }, { "uniform_weights", size.UniformWeights } });
+		file["sizes"].push_back({ { "channels", channels }, { "use_gpu", size.UseGpu }, { "uniform_weights", size.UniformWeights }, { "weight_grad_max_sums", size.WeightGradMaxSums } });
 
 	std::error_code error;
 

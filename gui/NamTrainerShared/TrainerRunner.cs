@@ -263,7 +263,7 @@ namespace NamTrainerShared
         // Tune's model sizes: the usual ones, so reports can be compared, and the chosen one
         static string TuneChannels(string channels)
         {
-            const string usual = "3,8,16";
+            const string usual = "3,8";
 
             bool isUsual = channels.Contains(',') || Array.IndexOf(usual.Split(','), channels) >= 0;
 
