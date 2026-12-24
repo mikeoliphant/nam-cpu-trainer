@@ -27,9 +27,7 @@ namespace NamTrainerShared
                 Margin = new LayoutPadding(9)
             };
 
-            Version version = assembly.GetName().Version ?? new Version(0, 0, 0);
-
-            contents.Children.Add(new TextBlock(programName + " v" + version.ToString(3)));
+            contents.Children.Add(new TextBlock(programName + " v" + GetVersion(assembly)));
 
             VerticalStack detailStack = new VerticalStack()
             {
@@ -48,6 +46,15 @@ namespace NamTrainerShared
 
             AddInput(new DialogInput { Text = "Close", CloseOnInput = true, IsPrimary = true, IsCancel = true });
             AddInput(new DialogInput { Text = "View GitHub Project", Action = delegate { OpenUrl(projectUrl); } });
+        }
+
+        /// <summary>The project's version, with its suffix if it has one (0.1.0-beta.1).</summary>
+        static string GetVersion(Assembly assembly)
+        {
+            string version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+
+            // The build adds the commit, after a +
+            return version.Split('+')[0];
         }
 
         static TextBlock SmallText(string text)
