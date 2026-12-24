@@ -688,7 +688,16 @@ int main(int argc, char* argv[])
 
 			targetData = std::move(target.Samples);
 
-			const size_t numFrames = namtrain::CaptureFrames(inData.size(), targetData.size());
+			namtrain::CaptureDelay delay;
+
+			if (delayOption)
+				delay = *delayOption;
+			else
+				delay.Samples = ReadTrainedDelay(namFile).value_or(0);
+
+			const namtrain::AppliedDelay applied = namtrain::ResolveCaptureDelay(delay, inData, targetData, sampleRate);
+
+			const size_t numFrames = namtrain::CaptureFrames(inData.size(), targetData.size(), applied.Samples);
 
 			const ChosenSection train = ChooseSection(trainOption, namFile, "train", namtrain::NamTrainSection);
 			const ChosenSection validation = ChooseSection(validationOption, namFile, "validation", namtrain::NamValidationSection);
@@ -737,15 +746,6 @@ int main(int argc, char* argv[])
 					return 1;
 				}
 			}
-
-			namtrain::CaptureDelay delay;
-
-			if (delayOption)
-				delay = *delayOption;
-			else
-				delay.Samples = ReadTrainedDelay(namFile).value_or(0);
-
-			const namtrain::AppliedDelay applied = namtrain::ResolveCaptureDelay(delay, inData, targetData, sampleRate);
 
 			const size_t extraFrames = namtrain::AlignTarget(targetData, regions, applied.Samples, inData.size());
 

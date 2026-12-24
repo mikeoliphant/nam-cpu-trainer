@@ -389,7 +389,7 @@ Only giving one of them keeps the other's default: `--validation-section :9` alo
 
 A capture often lags behind the input file, usually by an audio buffer or two in the recording setup. A model can't learn a delay longer than its receptive field at all, and a shorter one wastes some of the model and ends up as latency when playing it. So the output is lined up with the input before training.
 
-By default (`--delay auto`), the delay is measured from the two blips (single-sample spikes) at 10.5 s and 11.5 s in the standard v3 NAM/Tone3000 input file, for delays of up to half a second. The output is then moved by one sample less than measured, as in the standard NAM trainer, since a sample left over does no harm but one too many does. A capture that's already aligned isn't moved. The trainer prints the delay before training:
+By default (`--delay auto`), the delay is measured from the two blips (single-sample spikes) at 10.5 s and 11.5 s in the standard v3 NAM/Tone3000 input file. If they aren't found close to where they should be (up to half a second late), the trainer works out roughly where the output lines up with the input from how their levels go up and down, and looks for them there. So a recording can start any time before the input does, or up to about 10 seconds into it: the blips have to be in it. The output is then moved by one sample less than measured, as in the standard NAM trainer, since a sample left over does no harm but one too many does. A capture that's already aligned isn't moved. The trainer prints the delay before training:
 
 ```
 Delay: 1023 samples (measured 1024, less 1 for safety)

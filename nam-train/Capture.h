@@ -303,13 +303,21 @@ namespace namtrain
 	// Measures how many samples after the input's blips the target's response to them starts. The input must have them
 	// (HasNamBlips()), and the target be long enough to. Throws std::runtime_error if the response isn't clear.
 	//
+	// It's looked for around roughDelay: from NamBlipLookBefore before it to NamBlipLookAfter after.
+	//
 	// If the input was resampled, the response starts with the ringing before the blip, so the delay comes out a little
 	// short. That's the safe side: it leaves some delay, where too long would have the model predict its input.
-	inline int64_t MeasureBlipDelay(const std::vector<float>& target, uint32_t sampleRate = NamSampleRate)
+	inline int64_t MeasureBlipDelay(const std::vector<float>& target, uint32_t sampleRate = NamSampleRate, int64_t roughDelay = 0)
 	{
+		const int64_t noiseStart = (int64_t)FramesAtRate(NamBlipNoiseStart, sampleRate) + roughDelay;
+		const int64_t noiseEnd = (int64_t)FramesAtRate(NamBlipNoiseEnd, sampleRate) + roughDelay;
+
+		if ((noiseStart < 0) || (((int64_t)FramesAtRate(NamBlipsEnd, sampleRate) + roughDelay) > (int64_t)target.size()))
+			throw std::runtime_error("the output doesn't cover the blips");
+
 		float noisePeak = 0;
 
-		for (size_t i = FramesAtRate(NamBlipNoiseStart, sampleRate); i < FramesAtRate(NamBlipNoiseEnd, sampleRate); i++)
+		for (int64_t i = noiseStart; i < noiseEnd; i++)
 			noisePeak = std::max(noisePeak, std::abs(target[i]));
 
 		// Well above the noise's peak: many more samples are searched than it's measured over, so some of the noise there
@@ -321,8 +329,8 @@ namespace namtrain
 		for (size_t blip = 0; blip < 2; blip++)
 		{
 			const size_t blipFrame = FramesAtRate(NamBlipFrames[blip], sampleRate);
-			const size_t start = blipFrame - FramesAtRate(NamBlipLookBefore, sampleRate);
-			const size_t end = blipFrame + FramesAtRate(NamBlipLookAfter, sampleRate);
+			const size_t start = (size_t)((int64_t)(blipFrame - FramesAtRate(NamBlipLookBefore, sampleRate)) + roughDelay);
+			const size_t end = (size_t)((int64_t)(blipFrame + FramesAtRate(NamBlipLookAfter, sampleRate)) + roughDelay);
 
 			size_t frame = start;
 
@@ -343,6 +351,132 @@ namespace namtrain
 
 		// Noise can hide the start of a response, which makes it seem later than it is
 		return std::min(delays[0], delays[1]);
+	}
+
+	// Audio's level (dB) in each hop of hopFrames, down to 60 dB below its loudest, so silence and quiet noise are alike
+	inline std::vector<float> LevelEnvelope(const std::vector<float>& audio, size_t hopFrames)
+	{
+		std::vector<float> levels(audio.size() / hopFrames);
+
+		float loudest = -200.0f;
+
+		for (size_t hop = 0; hop < levels.size(); hop++)
+		{
+			double sumSquares = 0;
+
+			for (size_t i = hop * hopFrames; i < ((hop + 1) * hopFrames); i++)
+				sumSquares += (double)audio[i] * audio[i];
+
+			levels[hop] = (float)(10.0 * std::log10((sumSquares / (double)hopFrames) + 1e-20));
+
+			loudest = std::max(loudest, levels[hop]);
+		}
+
+		for (float& level : levels)
+			level = std::max(level, loudest - 60.0f);
+
+		return levels;
+	}
+
+	// Finds roughly (within about 10 ms) how many samples the target lags behind the input, whatever it is, by matching how their
+	// levels go up and down. Only good for knowing where to look for the blips' response: an amp changes the levels, and its
+	// filtering would count as delay. Only looks at delays where the target covers the blips, and at least half of the shorter
+	// of the two overlaps (the standard input ends with the same signal it starts with). Nothing if there is no such delay.
+	inline std::optional<int64_t> FindRoughDelay(const std::vector<float>& input, const std::vector<float>& target, uint32_t sampleRate = NamSampleRate)
+	{
+		const size_t hopFrames = sampleRate / 100;
+
+		const std::vector<float> inputLevels = LevelEnvelope(input, hopFrames);
+		const std::vector<float> targetLevels = LevelEnvelope(target, hopFrames);
+
+		const int64_t inputHops = (int64_t)inputLevels.size();
+		const int64_t targetHops = (int64_t)targetLevels.size();
+		const int64_t minOverlap = std::max<int64_t>(std::min(inputHops, targetHops) / 2, 2);
+
+		const int64_t firstLag = -(int64_t)(FramesAtRate(NamBlipNoiseStart, sampleRate) / hopFrames);
+		const int64_t lastLag = targetHops - (int64_t)(FramesAtRate(NamBlipsEnd, sampleRate) / hopFrames);
+
+		std::optional<int64_t> bestLag;
+		double bestCorrelation = 0;
+
+		for (int64_t lag = firstLag; lag <= lastLag; lag++)
+		{
+			const int64_t start = std::max<int64_t>(0, -lag);
+			const int64_t end = std::min(inputHops, targetHops - lag);
+			const double count = (double)(end - start);
+
+			if ((end - start) < minOverlap)
+				continue;
+
+			double inputSum = 0;
+			double targetSum = 0;
+			double inputSquares = 0;
+			double targetSquares = 0;
+			double products = 0;
+
+			for (int64_t hop = start; hop < end; hop++)
+			{
+				const double x = inputLevels[hop];
+				const double y = targetLevels[hop + lag];
+
+				inputSum += x;
+				targetSum += y;
+				inputSquares += x * x;
+				targetSquares += y * y;
+				products += x * y;
+			}
+
+			const double inputVariance = inputSquares - (inputSum * inputSum / count);
+			const double targetVariance = targetSquares - (targetSum * targetSum / count);
+
+			if (!(inputVariance > 0) || !(targetVariance > 0))
+				continue;
+
+			const double correlation = (products - (inputSum * targetSum / count)) / std::sqrt(inputVariance * targetVariance);
+
+			if (correlation > bestCorrelation)
+			{
+				bestCorrelation = correlation;
+				bestLag = lag;
+			}
+		}
+
+		if (!bestLag)
+			return std::nullopt;
+
+		return *bestLag * (int64_t)hopFrames;
+	}
+
+	// How much before a rough delay to look for the blips: an amp's decay can make it come out late
+	constexpr size_t NamRoughDelayMargin = NamSampleRate / 20;
+
+	// Measures the target's delay from the blips: first around no delay, where nearly all captures are, then around wherever
+	// the rest of the capture lines up. Throws std::runtime_error if neither gives a clear one, saying why the first didn't.
+	inline int64_t MeasureCaptureDelay(const std::vector<float>& input, const std::vector<float>& target, uint32_t sampleRate = NamSampleRate)
+	{
+		std::string error;
+
+		try
+		{
+			return MeasureBlipDelay(target, sampleRate);
+		}
+		catch (const std::runtime_error& e)
+		{
+			error = e.what();
+		}
+
+		if (const std::optional<int64_t> roughDelay = FindRoughDelay(input, target, sampleRate))
+		{
+			try
+			{
+				return MeasureBlipDelay(target, sampleRate, *roughDelay - (int64_t)FramesAtRate(NamRoughDelayMargin, sampleRate));
+			}
+			catch (const std::runtime_error&)
+			{
+			}
+		}
+
+		throw std::runtime_error(error);
 	}
 
 	// Works out the delay to align a capture by. Throws std::runtime_error with a readable message if it should be
@@ -368,7 +502,7 @@ namespace namtrain
 
 		try
 		{
-			applied.Measured = MeasureBlipDelay(target, sampleRate);
+			applied.Measured = MeasureCaptureDelay(input, target, sampleRate);
 		}
 		catch (const std::runtime_error& e)
 		{
@@ -405,11 +539,13 @@ namespace namtrain
 		return text;
 	}
 
-	// The length a capture's sections are worked out for: what its input and target both cover. A target can be longer than its
-	// input (a recording with a tail, say), and the default validation section counts back from the end.
-	inline size_t CaptureFrames(size_t inputFrames, size_t targetFrames)
+	// The length a capture's sections are worked out for: up to where its input or its target ends. A target can be longer than
+	// its input (a recording with a tail, say), and the default validation section counts back from the end. One that's ahead
+	// of its input (a recording started late) ends that much later in it. One that lags isn't shortened by its delay, so the
+	// sections of a capture as long as its input are where they'd be without it.
+	inline size_t CaptureFrames(size_t inputFrames, size_t targetFrames, int64_t delay)
 	{
-		return std::min(inputFrames, targetFrames);
+		return std::min(inputFrames, targetFrames + (size_t)std::max<int64_t>(-delay, 0));
 	}
 
 	// Moves the target earlier by delay samples (later if it's negative), so it lines up with the input, then drops what's past
@@ -420,7 +556,7 @@ namespace namtrain
 	inline size_t AlignTarget(std::vector<float>& target, CaptureRegions& regions, int64_t delay, size_t inputFrames)
 	{
 		const size_t targetFrames = target.size();
-		const size_t numFrames = CaptureFrames(inputFrames, targetFrames);
+		const size_t numFrames = CaptureFrames(inputFrames, targetFrames, delay);
 		const size_t distance = (size_t)std::abs(delay);
 
 		if (distance >= targetFrames)
@@ -518,7 +654,9 @@ namespace namtrain
 		capture.Input = std::move(input);
 		capture.Target = std::move(target);
 
-		const size_t numFrames = CaptureFrames(capture.Input.size(), capture.Target.size());	// before it's aligned
+		capture.Delay = ResolveCaptureDelay(delay, capture.Input, capture.Target, sampleRate);
+
+		const size_t numFrames = CaptureFrames(capture.Input.size(), capture.Target.size(), capture.Delay.Samples);
 
 		CaptureRegions regions;
 
@@ -530,8 +668,6 @@ namespace namtrain
 		{
 			throw std::runtime_error(std::format("{} ({} s): {}", targetName, FormatSeconds((double)numFrames / sampleRate), e.what()));
 		}
-
-		capture.Delay = ResolveCaptureDelay(delay, capture.Input, capture.Target, sampleRate);
 
 		capture.ExtraFrames = AlignTarget(capture.Target, regions, capture.Delay.Samples, capture.Input.size());
 
