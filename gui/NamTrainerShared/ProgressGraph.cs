@@ -10,11 +10,26 @@ namespace NamTrainerShared
 {
     /// <summary>
     /// A graph of a loss over the epochs, drawn into an image of its own at the screen's pixel size. Zero is at the
-    /// bottom; the top follows the later half of training (<see cref="GetTopValue"/>), so small improvements late in
-    /// training stay visible, and early values above it are cut off at the top.
+    /// bottom; the top follows training without its first part (<see cref="GetTopValue"/>), so small improvements late in
+    /// training stay visible, and early values and spikes above it are cut off at the top. It changes in few, large steps.
     /// </summary>
     public class ProgressGraph : UIElement
     {
+        // The part of the epochs so far that the top doesn't follow, from the first one: their loss is much higher. Less shows
+        // more of the whole range, more shows the later epochs larger.
+        const double SkippedPart = 0.1;
+
+        // The level the top follows: this part of the other epochs are at or below it. Not the highest: single spikes would
+        // change the scale as they come and go.
+        const double LevelPercentile = 0.9;
+
+        // The top stays where it is until the level is above it, or below this part of it
+        const double MinLevel = 0.5;
+
+        // A new top is this many times the level, which is then well away from both of those: it has to rise by 40% or fall by 30%
+        // for the next change, so the scale can't go back and forth
+        const double TopHeadroom = 1.4;
+
         UIImage image;
         GraphRenderer renderer;
 
@@ -53,10 +68,13 @@ namespace NamTrainerShared
             if ((newValues == values) && (count == drawnCount))
                 return;
 
+            // Another run or model starts with its own top
+            bool isNew = (newValues != values) || (count < drawnCount);
+
             values = newValues;
             drawnCount = count;
 
-            TopValue = GetTopValue(values);
+            TopValue = GetTopValue(values, isNew ? 0 : TopValue);
 
             needsRender = true;
 
@@ -64,19 +82,48 @@ namespace NamTrainerShared
         }
 
         /// <summary>
-        /// The top of the graph: a little above the highest value in the later half of the epochs.
+        /// The top of the graph for these values: the current one (0 for none) for as long as it fits the epochs it follows.
         /// </summary>
-        public static double GetTopValue(List<double> values)
+        public static double GetTopValue(List<double> values, double currentTop)
         {
             if ((values == null) || (values.Count == 0))
                 return 0;
 
-            double max = 0;
+            double level = GetLevel(values);
 
-            for (int i = values.Count / 2; i < values.Count; i++)
-                max = Math.Max(max, values[i]);
+            // Nothing to go by
+            if (level <= 0)
+                return (currentTop > 0) ? currentTop : 1;
 
-            return (max > 0) ? (max * 1.1) : 1;
+            if ((level <= currentTop) && (level >= (currentTop * MinLevel)))
+                return currentTop;
+
+            return level * TopHeadroom;
+        }
+
+        static double GetLevel(List<double> values)
+        {
+            List<double> followed = new();
+
+            for (int i = (int)(values.Count * SkippedPart); i < values.Count; i++)
+            {
+                // Not a failed epoch's
+                if (double.IsFinite(values[i]))
+                    followed.Add(values[i]);
+            }
+
+            if (followed.Count == 0)
+                return 0;
+
+            followed.Sort();
+
+            // Between the two values nearest to it
+            double position = LevelPercentile * (followed.Count - 1);
+
+            int index = (int)position;
+            int next = Math.Min(index + 1, followed.Count - 1);
+
+            return followed[index] + ((followed[next] - followed[index]) * (position - index));
         }
 
         protected override void DrawContents()

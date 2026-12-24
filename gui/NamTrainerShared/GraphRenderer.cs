@@ -10,8 +10,8 @@ namespace NamTrainerShared
     /// <summary>
     /// Draws a graph of values over the epochs into a pixel buffer (straight, not premultiplied, alpha), with smooth
     /// edges: a pixel's coverage comes from its distance to the curve, so lines keep their width at any slope. Zero is
-    /// at the bottom and the top value at the top (each <see cref="Margin"/> in from the edge); values above it stay at
-    /// the top.
+    /// at the bottom and the top value at the top (each <see cref="Margin"/> in from the edge); where the curve goes above
+    /// it, it's cut off at the edge.
     /// </summary>
     public class GraphRenderer
     {
@@ -24,6 +24,10 @@ namespace NamTrainerShared
         /// keeps a line at the top (or bottom) whole.
         /// </summary>
         public float Margin { get; set; } = 0.5f;
+
+        // Values are cut off this many times the top value: far enough up for the curve to leave the graph at the right place,
+        // and near enough for float positions to stay exact
+        const double MaxFraction = 1000;
 
         float[] coverage;
 
@@ -53,7 +57,7 @@ namespace NamTrainerShared
 
             for (int x = 0; x < Width; x++)
             {
-                float y = ValueToY(ValueAtColumn(values, x), topValue);
+                float y = FractionToY(FractionAtColumn(values, topValue, x));
 
                 for (int row = Math.Max((int)y, 0); row < Height; row++)
                     Blend((row * Width) + x, color, Math.Clamp(row + 1 - y, 0, 1));
@@ -187,23 +191,26 @@ namespace NamTrainerShared
             }
         }
 
-        // The value at a column, interpolated between the epochs either side of it
-        double ValueAtColumn(IReadOnlyList<double> values, int x)
+        // The curve's height at a column, interpolated between the epochs either side of it. Between the same heights as the
+        // line's points, so the fill's edge is where the line is.
+        double FractionAtColumn(IReadOnlyList<double> values, double topValue, int x)
         {
             int count = values.Count;
 
             if ((count == 1) || (Width == 1))
-                return values[0];
+                return ValueToFraction(values[0], topValue);
 
             double position = (double)x * (count - 1) / (Width - 1);
 
             int index = Math.Min((int)position, count - 1);
             double fraction = position - index;
 
-            if (index + 1 >= count)
-                return values[index];
+            double value = ValueToFraction(values[index], topValue);
 
-            return values[index] + ((values[index + 1] - values[index]) * fraction);
+            if (index + 1 >= count)
+                return value;
+
+            return value + ((ValueToFraction(values[index + 1], topValue) - value) * fraction);
         }
 
         float EpochToX(int epoch, int count)
@@ -211,17 +218,26 @@ namespace NamTrainerShared
             return 0.5f + ((float)epoch * (Width - 1) / (count - 1));
         }
 
-        // Zero and the top value each the margin in from their edge
         float ValueToY(double value, double topValue)
+        {
+            return FractionToY(ValueToFraction(value, topValue));
+        }
+
+        // How high the value is: 0 at the bottom, 1 at the top, and more above it
+        static double ValueToFraction(double value, double topValue)
         {
             double fraction = value / topValue;
 
-            // Values that aren't numbers (a failed epoch) show at the top, as a value above the top would
+            // Values that aren't numbers (a failed epoch) show at the top
             if (!double.IsFinite(fraction))
-                fraction = 1;
+                return 1;
 
-            fraction = Math.Clamp(fraction, 0, 1);
+            return Math.Clamp(fraction, 0, MaxFraction);
+        }
 
+        // Zero and the top value each the margin in from their edge. Above the top, it's outside the image.
+        float FractionToY(double fraction)
+        {
             return Margin + (float)((1 - fraction) * (Height - (2 * Margin)));
         }
 

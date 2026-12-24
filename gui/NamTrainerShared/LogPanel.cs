@@ -37,6 +37,19 @@ namespace NamTrainerShared
             logList.SetScrollBar(scrollBar.ScrollBar);
         }
 
+        // The list keeps the line at its top when its height changes. If its end was in view, that's what should stay in view.
+        public override void UpdateContentLayout()
+        {
+            // The list still has its last size here
+            int topItem = logList.CurrentTopItemIndex;
+            bool isAtEnd = (topItem + logList.NumDisplayedItems) >= (logList.ItemCount - 1);
+
+            base.UpdateContentLayout();
+
+            // Not past the end either way, which would leave room under the last line
+            logList.SetTopItem(isAtEnd ? logList.ItemCount : topItem);
+        }
+
         /// <summary>
         /// Shows the lines, scrolled to the last. Call it again when they have changed: it keeps the list itself, so only this
         /// thread may change it. The panel needs its size for this, so also call it when the panel is first shown.

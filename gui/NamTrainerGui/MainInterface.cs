@@ -98,12 +98,10 @@ namespace NamTrainerGui
 
             Children.Add(summaryPanel = new SummaryPanel());
 
-            Children.Add(graphPanel = new GraphPanel());
+            graphPanel = new GraphPanel();
+            logPanel = new LogPanel();
 
-            Children.Add(new Section(logPanel = new LogPanel())
-            {
-                VerticalAlignment = EVerticalAlignment.Stretch
-            });
+            Children.Add(new SplitPanel(graphPanel, new Section(logPanel)));
 
             ShowReady();
         }
@@ -404,7 +402,13 @@ namespace NamTrainerGui
         // Only Auto chooses by the results
         bool ShouldSuggestTuning()
         {
-            return options.SuggestTuning && (options.TrainOn == "auto") && (runner.TuningOutOfDate || !TuningResults.Cover(options.Channels));
+            return options.SuggestTuning && (options.TrainOn == "auto") && (IsTuningOutOfDate() || !TuningResults.Cover(options.Channels));
+        }
+
+        // The version can be compared before training. Another GPU or driver is only known once the trainer has said so.
+        bool IsTuningOutOfDate()
+        {
+            return runner.TuningOutOfDate || TuningResults.IsOtherVersion(options.TrainerPath);
         }
 
         void ShowTunePopup()
@@ -413,7 +417,7 @@ namespace NamTrainerGui
 
             textStack.Children.Add(new TextBlock("Run Tune first?"));
             textStack.Children.Add(new TextBlock("It finds out whether the CPU or the GPU trains faster on this computer, for each model size."));
-            textStack.Children.Add(new TextBlock(runner.TuningOutOfDate ? "The saved results are from before the GPU, its driver, or the trainer changed." : "There are no results for this model size yet."));
+            textStack.Children.Add(new TextBlock(IsTuningOutOfDate() ? "The saved results are from before the GPU, its driver, or the trainer changed." : "There are no results for this model size yet."));
             textStack.Children.Add(new TextBlock("It usually takes under a minute, but longer on a slow computer."));
 
             InputDialog dialog = new InputDialog(textStack,
