@@ -8,7 +8,7 @@ using UILayout;
 namespace NamTrainerShared
 {
     /// <summary>
-    /// A labeled row for a file's path, which can be typed or chosen with its Select button.
+    /// A labeled row for a file's path, which can be typed or chosen with the button after it.
     /// </summary>
     public class FileRow : HorizontalStack
     {
@@ -50,9 +50,10 @@ namespace NamTrainerShared
             pathStack.Children.Add(pathBox);
 
             // At the right edge of the window, as high as the box
-            pathStack.Children.Add(new TextButton("Select")
+            pathStack.Children.Add(new ImageButton(Icons.FileOpen)
             {
                 VerticalAlignment = EVerticalAlignment.Stretch,
+                ToolTip = "Select File",
                 ClickAction = delegate { Select(typeName, extension); }
             });
         }

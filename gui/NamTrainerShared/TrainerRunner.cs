@@ -57,7 +57,11 @@ namespace NamTrainerShared
         long startTime;
         long endTime;
 
+        /// <summary>Whether there is a run: until <see cref="Update"/> has noticed its end, and taken the last of its output.</summary>
         public bool IsRunning { get { return process != null; } }
+
+        /// <summary>Whether the trainer itself is running, also when nothing calls <see cref="Update"/>. For any thread.</summary>
+        public bool IsProcessRunning { get { return (process != null) && !exited; } }
 
         /// <summary>What the trainer is doing, or did last.</summary>
         public ETrainerRun CurrentRun { get; private set; }

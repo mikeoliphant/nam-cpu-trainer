@@ -81,7 +81,7 @@ namespace NamTrainerShared
     }
 
     /// <summary>
-    /// Edits the metadata written to the models trained, and which fields are remembered for the next session.
+    /// Edits the metadata written to the models trained, and (optionally) which fields are remembered for the next session.
     /// </summary>
     public class MetadataDialog : InputDialog
     {
@@ -100,8 +100,8 @@ namespace NamTrainerShared
         Action<Dictionary<string, string>, List<string>> okAction;
 
         /// <param name="values">The current values, by key. Fields that aren't set may be missing.</param>
-        /// <param name="remembered">The keys of the fields to remember.</param>
-        /// <param name="okAction">Called on Ok with the new values (only fields that are set) and remembered keys.</param>
+        /// <param name="remembered">The keys of the fields to remember, or null to not offer it, when all are kept.</param>
+        /// <param name="okAction">Called on Ok with the new values (only fields that are set) and remembered keys (none if it isn't offered).</param>
         public MetadataDialog(Dictionary<string, string> values, List<string> remembered, Action<Dictionary<string, string>, List<string>> okAction)
         {
             this.okAction = okAction;
@@ -112,11 +112,12 @@ namespace NamTrainerShared
                 ChildSpacing = 6
             };
 
-            stack.Children.Add(new TextBlock("Metadata for trained models. Only \"Remember\" fields are kept after closing."));
+            stack.Children.Add(new TextBlock((remembered == null) ? "Metadata for trained models." :
+                "Metadata for trained models. Only \"Remember\" fields are kept after closing."));
 
             foreach (MetadataField field in MetadataField.All)
             {
-                stack.Children.Add(CreateRow(field, values.GetValueOrDefault(field.Key) ?? "", remembered.Contains(field.Key)));
+                stack.Children.Add(CreateRow(field, values.GetValueOrDefault(field.Key) ?? "", remembered?.Contains(field.Key)));
             }
 
             SetContents(stack);
@@ -133,7 +134,7 @@ namespace NamTrainerShared
             firstBox?.Focus();
         }
 
-        HorizontalStack CreateRow(MetadataField field, string value, bool remember)
+        HorizontalStack CreateRow(MetadataField field, string value, bool? remember)
         {
             HorizontalStack rowStack = new HorizontalStack()
             {
@@ -187,6 +188,11 @@ namespace NamTrainerShared
                 rowStack.Children.Add(textBox);
             }
 
+            rows.Add(row);
+
+            if (remember == null)
+                return rowStack;
+
             // Highlighted while on
             row.RememberButton = new TextToggleButton("Remember", "Remember")
             {
@@ -194,11 +200,9 @@ namespace NamTrainerShared
                 ToolTip = "Keep this field's value for the next session"
             };
 
-            row.RememberButton.SetPressed(remember);
+            row.RememberButton.SetPressed(remember.Value);
 
             rowStack.Children.Add(row.RememberButton);
-
-            rows.Add(row);
 
             return rowStack;
         }
@@ -210,7 +214,7 @@ namespace NamTrainerShared
 
             foreach (FieldRow row in rows)
             {
-                if (row.RememberButton.IsPressed)
+                if (row.RememberButton?.IsPressed == true)
                     remembered.Add(row.Field.Key);
 
                 string value = row.GetValue();
