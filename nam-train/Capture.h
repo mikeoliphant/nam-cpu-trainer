@@ -405,33 +405,46 @@ namespace namtrain
 		return text;
 	}
 
-	// Moves the target earlier by delay samples (later if it's negative), so it lines up with the input. Sections stay
-	// at the same place in the input: regions, worked out for the target's length before this, lose only the part the
-	// moved target no longer covers. Throws std::runtime_error with a readable message if that's all of one.
-	inline void AlignTarget(std::vector<float>& target, CaptureRegions& regions, int64_t delay)
+	// The length a capture's sections are worked out for: what its input and target both cover. A target can be longer than its
+	// input (a recording with a tail, say), and the default validation section counts back from the end.
+	inline size_t CaptureFrames(size_t inputFrames, size_t targetFrames)
 	{
-		const size_t numFrames = target.size();
+		return std::min(inputFrames, targetFrames);
+	}
+
+	// Moves the target earlier by delay samples (later if it's negative), so it lines up with the input, then drops what's past
+	// the input's end (in that order: the end of a late target is still the input's). Sections stay at the same place in the
+	// input: regions, worked out for CaptureFrames(), lose only the part the moved target no longer covers. Returns how many
+	// samples a target longer than the input had past its end. Throws std::runtime_error with a readable message if there's
+	// nothing left of a section.
+	inline size_t AlignTarget(std::vector<float>& target, CaptureRegions& regions, int64_t delay, size_t inputFrames)
+	{
+		const size_t targetFrames = target.size();
+		const size_t numFrames = CaptureFrames(inputFrames, targetFrames);
 		const size_t distance = (size_t)std::abs(delay);
 
-		if (distance >= numFrames)
-			throw std::runtime_error(std::format("The delay ({} samples) is longer than the output ({} samples)", delay, numFrames));
+		if (distance >= targetFrames)
+			throw std::runtime_error(std::format("The delay ({} samples) is longer than the output ({} samples)", delay, targetFrames));
 
 		size_t coveredStart = 0;
-		size_t coveredEnd = numFrames;
 
 		if (delay >= 0)
 		{
 			target.erase(target.begin(), target.begin() + distance);
-
-			coveredEnd -= distance;
 		}
 		else
 		{
 			target.insert(target.begin(), distance, 0.0f);
-			target.resize(numFrames);
 
 			coveredStart = distance;
 		}
+
+		const size_t extraFrames = ((targetFrames > inputFrames) && (target.size() > inputFrames)) ? (target.size() - inputFrames) : 0;
+
+		if (target.size() > numFrames)
+			target.resize(numFrames);
+
+		const size_t coveredEnd = target.size();
 
 		for (auto [start, end] : { std::pair { &regions.TrainStart, &regions.TrainEnd }, std::pair { &regions.ValidationStart, &regions.ValidationEnd } })
 		{
@@ -441,6 +454,28 @@ namespace namtrain
 			if (*end <= *start)
 				throw std::runtime_error(std::format("The delay ({} samples) leaves nothing of the {} section", delay, (start == &regions.TrainStart) ? "training" : "validation"));
 		}
+
+		return extraFrames;
+	}
+
+	// More than this past the input's end may mean they're the wrong files. NAM's trainer refuses it.
+	constexpr double NamMaxExtraSeconds = 1.0;
+
+	// The samples AlignTarget() dropped, for printing: "the output's last 24000 samples (0.5 s), past the end of the input".
+	// Empty under a millisecond: a late capture usually has a sample left, as it's aligned by one less than its delay.
+	inline std::string DescribeExtra(size_t extraFrames, uint32_t sampleRate = NamSampleRate)
+	{
+		const double seconds = (double)extraFrames / sampleRate;
+
+		if (seconds < 0.001)
+			return {};
+
+		std::string text = std::format("the output's last {} samples ({} s), past the end of the input", extraFrames, FormatSeconds(seconds));
+
+		if (seconds > NamMaxExtraSeconds)
+			text += ". That's a lot: check that they're the right files";
+
+		return text;
 	}
 
 	// The target is normalized to this RMS level over the training region, like NAM's normalize_joint_dataset_output
@@ -452,6 +487,7 @@ namespace namtrain
 		std::vector<float> Target;	// aligned with the input, and normalized: multiplied by TargetScale
 
 		AppliedDelay Delay;	// what the target was aligned by
+		size_t ExtraFrames = 0;	// what the target had past the input's end, dropped
 
 		size_t TrainStart = 0;
 		size_t TrainFrames = 0;
@@ -470,8 +506,8 @@ namespace namtrain
 	};
 
 	// A capture from its input and target (mono, both at sampleRate), split into the given training and validation sections, with
-	// the target moved earlier by the delay and normalized (the input is left alone). The input may be longer than the target: the target's length is
-	// used. targetName is the target's name in messages. Throws std::runtime_error with a readable message.
+	// the target moved earlier by the delay and normalized (the input is left alone). Either can be longer than the other: what
+	// both cover is used. targetName is the target's name in messages. Throws std::runtime_error with a readable message.
 	inline NamCapture MakeNamCapture(std::vector<float> input, std::vector<float> target, const std::string& targetName, const CaptureSection& trainSection,
 		const CaptureSection& validationSection, const CaptureDelay& delay = {}, uint32_t sampleRate = NamSampleRate)
 	{
@@ -482,10 +518,7 @@ namespace namtrain
 		capture.Input = std::move(input);
 		capture.Target = std::move(target);
 
-		const size_t numFrames = capture.Target.size();	// before it's aligned
-
-		if (capture.Input.size() < numFrames)
-			throw std::runtime_error(std::format("The input ({} samples) is shorter than {} ({} samples)", capture.Input.size(), targetName, numFrames));
+		const size_t numFrames = CaptureFrames(capture.Input.size(), capture.Target.size());	// before it's aligned
 
 		CaptureRegions regions;
 
@@ -500,7 +533,7 @@ namespace namtrain
 
 		capture.Delay = ResolveCaptureDelay(delay, capture.Input, capture.Target, sampleRate);
 
-		AlignTarget(capture.Target, regions, capture.Delay.Samples);
+		capture.ExtraFrames = AlignTarget(capture.Target, regions, capture.Delay.Samples, capture.Input.size());
 
 		capture.TrainStart = regions.TrainStart;
 		capture.TrainFrames = regions.TrainEnd - regions.TrainStart;
@@ -544,9 +577,6 @@ namespace namtrain
 		MonoAudio target = ReadMonoAudio(targetPath);
 
 		CheckSameSampleRate(inputPath, input, targetPath, target);
-
-		if (input.Samples.size() < target.Samples.size())
-			throw std::runtime_error(std::format("{} ({} samples) is shorter than {} ({} samples)", PathToUtf8(inputPath), input.Samples.size(), PathToUtf8(targetPath), target.Samples.size()));
 
 		return MakeNamCapture(std::move(input.Samples), std::move(target.Samples), PathToUtf8(targetPath), trainSection, validationSection, delay, input.SampleRate);
 	}

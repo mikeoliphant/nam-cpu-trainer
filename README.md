@@ -397,7 +397,7 @@ Delay: 1023 samples (measured 1024, less 1 for safety)
 
 If the output's response to the blips isn't clear, or the two don't agree, training stops with an error rather than guessing. Give the delay yourself then: `--delay 1024` moves the output by exactly that many samples (a negative number is for an output that's ahead of the input), and `--delay 0` trains on the files as they are. Input files without the blips are also trained on as they are, unless `--delay auto` is given on the command line, which makes that an error.
 
-The training and validation sections stay at the same place in the input: aligning only takes the delay's length off the end of the capture.
+The training and validation sections stay at the same place in the input: aligning only takes the delay's length off the end of the capture, or nothing if the output is long enough to still reach the input's end.
 
 `nam-eval` aligns the capture by the delay saved in the model's metadata, or by its own `--delay` if given. Its "Delay samples" is what's left after that.
 
@@ -468,7 +468,7 @@ The trainer is currently capable of training NAM A2 models of 1, 2, 3 ("lite"), 
 
 By default the training and validation sections are those of the standard v3 NAM/Tone3000 input file: the first 13 seconds are skipped, training runs from there to the validation section, and the last 9 seconds are used for validation. For other input files, set the sections with `--train-section` and `--validation-section` (see [Training and validation sections](#training-and-validation-sections)).
 
-The input and output files must be mono and have the same sample rate (normally 48 kHz, see [Sample rates](#sample-rates)), and the output long enough for both sections (with the defaults, longer than 22 seconds). The input can be longer than the output, but not shorter. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
+The input and output files must be mono and have the same sample rate (normally 48 kHz, see [Sample rates](#sample-rates)), and the output long enough for both sections (with the defaults, longer than 22 seconds). They don't have to be the same length: what the output has past the end of the input is ignored, once it's lined up with it (see [Capture delay](#capture-delay)), and if it stops early, only the part it covers is used. Files are read with [AudioDecode](https://github.com/mikeoliphant/AudioDecode), so any common WAV sample format works.
 
 Model "loudness" and "gain" values are calculated and included in the output model.
 

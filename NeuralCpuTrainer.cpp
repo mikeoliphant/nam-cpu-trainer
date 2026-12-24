@@ -220,6 +220,11 @@ std::optional<TrainedModel> TrainNAM(ModelTrainer& trainer, const CaptureSource&
 	if (!source.Benchmark)
 		std::cout << "Delay: " << DescribeDelay(sections.Delay, capture.Delay, capture.SampleRate) << std::endl;
 
+	const std::string extra = DescribeExtra(capture.ExtraFrames, capture.SampleRate);
+
+	if (!extra.empty())
+		std::cout << "Ignoring " << extra << std::endl;
+
 	std::cout << "Training section: " << formatSection(capture.TrainStart, capture.TrainFrames) << std::endl;
 	std::cout << "Validation section: " << formatSection(capture.ValidationStart, capture.ValidationFrames) << std::endl;
 

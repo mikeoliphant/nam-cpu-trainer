@@ -688,14 +688,7 @@ int main(int argc, char* argv[])
 
 			targetData = std::move(target.Samples);
 
-			const size_t numFrames = targetData.size();
-
-			if (inData.size() < numFrames)
-			{
-				std::cerr << "The input must be at least as long as the output" << std::endl;
-
-				return 1;
-			}
+			const size_t numFrames = namtrain::CaptureFrames(inData.size(), targetData.size());
 
 			const ChosenSection train = ChooseSection(trainOption, namFile, "train", namtrain::NamTrainSection);
 			const ChosenSection validation = ChooseSection(validationOption, namFile, "validation", namtrain::NamValidationSection);
@@ -754,10 +747,15 @@ int main(int argc, char* argv[])
 
 			const namtrain::AppliedDelay applied = namtrain::ResolveCaptureDelay(delay, inData, targetData, sampleRate);
 
-			namtrain::AlignTarget(targetData, regions, applied.Samples);
+			const size_t extraFrames = namtrain::AlignTarget(targetData, regions, applied.Samples, inData.size());
 
 			if (delayOption || (applied.Samples != 0))
 				std::cout << "Capture delay" << (delayOption ? "" : " from the model") << ": " << namtrain::DescribeDelay(delay, applied, sampleRate) << std::endl;
+
+			const std::string extra = namtrain::DescribeExtra(extraFrames, sampleRate);
+
+			if (!extra.empty())
+				std::cout << "Ignoring " << extra << std::endl;
 
 			auto seconds = [&](size_t frames) { return namtrain::FormatSeconds((double)frames / sampleRate); };
 
