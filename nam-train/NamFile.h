@@ -443,12 +443,25 @@ namespace namtrain
 		return std::format("{:.1f}", (double)sampleRate);
 	}
 
+	// A float at full precision (9 significant digits), always written as one: "1.0", not "1". Some players' own JSON parsers
+	// may tell integers from floats, and the official trainer writes them this way.
+	inline std::string FloatToJson(double value)
+	{
+		std::string json = std::format("{:.9g}", value);
+
+		// Has neither a decimal point nor an exponent (and isn't "inf" or "nan")
+		if (json.find_first_of(".en") == std::string::npos)
+			json += ".0";
+
+		return json;
+	}
+
 	inline std::string WeightsToJson(const std::vector<float>& weights)
 	{
 		std::string weightStr;
 
 		for (size_t i = 0; i < weights.size(); ++i) {
-			std::format_to(std::back_inserter(weightStr), "{:.9g}", weights[i]);
+			weightStr += FloatToJson(weights[i]);
 
 			if (i < weights.size() - 1) {
 				weightStr += ", ";
@@ -488,7 +501,7 @@ namespace namtrain
 			{"{{SAMPLE_RATE}}", SampleRateToJson(sampleRate) },
 			{"{{CHANNELS}}", std::to_string(numChannels) },
 			{"{{HEAD_KERNEL_SIZE}}", std::to_string(Model::HeadKernelSize) },
-			{"{{HEADSCALE}}", std::format("{:.9g}", weights[weights.size() - 1]) },	// full precision, so it matches the last weight
+			{"{{HEADSCALE}}", FloatToJson(weights[weights.size() - 1]) },	// full precision, so it matches the last weight
 			{"{{DATE}}", CurrentDateJson() },
 			{"{{LOUDNESS}}", std::to_string(loudness) },
 			{"{{WEIGHTS}}", WeightsToJson(weights) },
@@ -554,7 +567,7 @@ namespace namtrain
 				submodels += ",\n";
 
 			submodels += "      {\n";
-			submodels += std::format("        \"max_value\": {:.9g},\n", maxValue);
+			submodels += "        \"max_value\": " + FloatToJson(maxValue) + ",\n";
 			std::string modelJson = models[i].Json;
 
 			ReplaceVariable(modelJson, "{{USER_METADATA}}", "");	// the user metadata goes in the container

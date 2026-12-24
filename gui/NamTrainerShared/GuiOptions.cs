@@ -35,7 +35,8 @@ namespace NamTrainerShared
         /// otherwise the CPU), "gpu" (--gpu) or "cpu" (--cpu).</summary>
         public string TrainOn { get; set; } = "auto";
 
-        /// <summary>Whether Train suggests running Tune first when there are no results for the model size.</summary>
+        /// <summary>Whether Train suggests running Tune first when there are no results for the model size, or
+        /// they are out of date.</summary>
         public bool SuggestTuning { get; set; } = true;
 
         /// <summary>Whether to warn before making a model for a sample rate other than 48 kHz (in the capture plugin).</summary>

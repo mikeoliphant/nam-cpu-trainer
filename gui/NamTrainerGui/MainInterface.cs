@@ -399,10 +399,13 @@ namespace NamTrainerGui
             StartTraining(run, suggestTuning: true);
         }
 
-        // Only Auto chooses by the results
+        // Results that are out of date are worth updating whatever "Train on" is set to. Without any, only Auto needs them.
         bool ShouldSuggestTuning()
         {
-            return options.SuggestTuning && (options.TrainOn == "auto") && (IsTuningOutOfDate() || !TuningResults.Cover(options.Channels));
+            if (!options.SuggestTuning)
+                return false;
+
+            return IsTuningOutOfDate() || ((options.TrainOn == "auto") && !TuningResults.Cover(options.Channels));
         }
 
         // The version can be compared before training. Another GPU or driver is only known once the trainer has said so.
@@ -419,6 +422,9 @@ namespace NamTrainerGui
             textStack.Children.Add(new TextBlock("It finds out whether the CPU or the GPU trains faster on this computer, for each model size."));
             textStack.Children.Add(new TextBlock(IsTuningOutOfDate() ? "The saved results are from before the GPU, its driver, or the trainer changed." : "There are no results for this model size yet."));
             textStack.Children.Add(new TextBlock("It usually takes under a minute, but longer on a slow computer."));
+
+            if (options.TrainOn != "auto")
+                textStack.Children.Add(new TextBlock("\"Train on\" is then set to Auto, to use the results. You can change it back afterwards."));
 
             InputDialog dialog = new InputDialog(textStack,
                 new DialogInput
@@ -676,6 +682,10 @@ namespace NamTrainerGui
                 ETrainerRun.Benchmark => runner.StopRequested ? "Benchmark stopped" : "Benchmark finished",
                 _ => runner.StopRequested ? "Stopped - model written" : "Finished"
             });
+
+            // Tune, Then Train: the popup said so
+            if (succeeded && trainAfterTuning && (runner.CurrentRun == ETrainerRun.Tune))
+                optionsRow.SetTrainOn("auto");
 
             if (succeeded && (runner.CurrentRun == ETrainerRun.Tune) && (options.TrainOn is "gpu" or "cpu"))
                 runner.AddLogLine("Set \"Train on\" to Auto to train with these results");

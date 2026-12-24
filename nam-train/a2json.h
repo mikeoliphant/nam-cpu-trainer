@@ -12,9 +12,8 @@ constexpr std::string_view MetadataJsonData = R"(
     "{{TRAINER_KEY}}": {{TRAINER_INFO}}
   },)";
 
-// NAM A2 json template
-constexpr std::string_view A2JsonData = R"(
-{
+// NAM A2 json template. The files start with the "{", as the official trainer's do.
+constexpr std::string_view A2JsonData = R"({
   "version": "0.7.0",{{METADATA}}
   "sample_rate": {{SAMPLE_RATE}},
   "architecture": "WaveNet",
@@ -100,8 +99,7 @@ constexpr std::string_view A2JsonData = R"(
 
 // A2 model followed by an impulse response ("Sequential") template. The impulse response is a "Linear" model, with the tap
 // for the current sample first. The sequential model has no weights of its own.
-constexpr std::string_view A2IRJsonData = R"(
-{
+constexpr std::string_view A2IRJsonData = R"({
   "version": "0.7.0",{{METADATA}}
   "sample_rate": {{SAMPLE_RATE}},
   "architecture": "Sequential",
@@ -129,8 +127,7 @@ constexpr std::string_view A2IRJsonData = R"(
 // Packed ("SlimmableContainer") template: several complete models (smallest first), each with a max_value threshold.
 // A player picks the first model whose max_value is above its size setting (0 to 1). The container has no weights of
 // its own.
-constexpr std::string_view PackedJsonData = R"(
-{
+constexpr std::string_view PackedJsonData = R"({
   "version": "0.7.0",
   "metadata": {
     "date": {{DATE}},

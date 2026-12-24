@@ -133,6 +133,24 @@ namespace NamTrainerShared
 
             epochsBox.SetText(options.Epochs.ToString());
 
+            ShowTrainOn();
+        }
+
+        /// <summary>Changes where to train (an <see cref="GuiOptions.TrainOn"/> value), as if the user had chosen it.</summary>
+        public void SetTrainOn(string trainOn)
+        {
+            if (options.TrainOn == trainOn)
+                return;
+
+            options.TrainOn = trainOn;
+
+            ShowTrainOn();
+
+            changedAction();
+        }
+
+        void ShowTrainOn()
+        {
             trainOnDropDown.SelectIndex(Math.Max(trainOnChoices.FindIndex(c => c.Value == options.TrainOn), 0));
         }
 
