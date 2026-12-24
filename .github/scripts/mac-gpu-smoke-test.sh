@@ -6,8 +6,8 @@
 # Checks a macOS GPU build of nam-cpu-trainer in <dir> (with libMoltenVK.dylib next to it):
 #   - it doesn't link Vulkan or MoltenVK, so it starts without them
 #   - without a Vulkan library, --gpu-check says so and exits 1, rather than crashing
-#   - with the bundled MoltenVK, --gpu-check doesn't crash. Whether it finds a GPU (CI runners may have none) and matches
-#     the CPU is only reported, as a notice.
+#   - with the bundled MoltenVK, --gpu-check finds that the GPU matches the CPU. A runner without a GPU only gets a warning,
+#     since there's nothing to check there.
 #
 # Usage: mac-gpu-smoke-test.sh <dir>
 
@@ -35,11 +35,15 @@ status=$?
 
 echo "$output"
 
-if [ $status -gt 1 ]; then
-	echo "::error::--gpu-check with the bundled MoltenVK crashed or failed unexpectedly (exit $status)"
+summary=$(grep -E "No GPU to use|The GPU failed|matches the CPU|doesn't match the CPU" <<< "$output" | head -n 1)
+result="GPU check on the runner: ${summary:-no result} (exit $status)"
+
+if [ $status -eq 0 ] && grep -q "The GPU matches the CPU" <<< "$output"; then
+	echo "::notice::$result"
+elif [ $status -eq 1 ] && grep -q "No GPU to use: No Vulkan devices found" <<< "$output"; then
+	echo "::warning::$result"
+else
+	# Includes other reasons for "No GPU to use": the bundled MoltenVK didn't load, or the GPU couldn't be set up
+	echo "::error::$result"
 	exit 1
 fi
-
-summary=$(grep -E "No GPU to use|The GPU failed|matches the CPU|doesn't match the CPU" <<< "$output" | head -n 1)
-
-echo "::notice::GPU check on the runner: ${summary:-no result} (exit $status)"
