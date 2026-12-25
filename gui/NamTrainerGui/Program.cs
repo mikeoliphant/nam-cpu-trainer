@@ -35,6 +35,9 @@ namespace NamTrainerGui
 
             using var window = new LayoutWindow(title, 1024, 720, layout);
 
+            // Leaves the GPU to the training while nothing changes here
+            window.Host.RedrawOnlyWhenDirty = true;
+
             // The trainer's version and copyright are known once it has run
             MainInterface mainInterface = new MainInterface(settingsPath)
             {

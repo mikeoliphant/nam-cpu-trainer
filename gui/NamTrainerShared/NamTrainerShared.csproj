@@ -12,6 +12,6 @@
 		<EmbeddedResource Include="..\NamTrainerGui\Logo.png" LogicalName="NamTrainerShared.Logo.png" />
 	</ItemGroup>
 	<ItemGroup>
-		<PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.2" />
+		<PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.3" />
 	</ItemGroup>
 </Project>

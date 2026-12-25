@@ -1,17 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Mike Oliphant <oliphant@nostatic.org>
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System;
 using System.Collections.Generic;
 using UILayout;
 
 namespace NamTrainerShared
 {
     /// <summary>
-    /// The trainer's output, in a scrolling list.
+    /// The trainer's output, in a scrolling list. Its lines can be selected and copied.
     /// </summary>
     public class LogPanel : HorizontalStack
     {
         readonly SwipeList logList;
+
+        // How many lines there were when last shown
+        int shownLines;
 
         public LogPanel()
         {
@@ -23,7 +27,8 @@ namespace NamTrainerShared
             {
                 Font = Layout.Current.Theme.SmallFont,
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
-                VerticalAlignment = EVerticalAlignment.Stretch
+                VerticalAlignment = EVerticalAlignment.Stretch,
+                LineSelection = ELineSelection.Drag
             };
             Children.Add(logList);
 
@@ -33,33 +38,33 @@ namespace NamTrainerShared
             };
             Children.Add(scrollBar);
 
-            // Items are given with the first output (ShowEnd), once the list has its size for the scroll bar
             logList.SetScrollBar(scrollBar.ScrollBar);
         }
 
-        // The list keeps the line at its top when its height changes. If its end was in view, that's what should stay in view.
-        public override void UpdateContentLayout()
-        {
-            // The list still has its last size here
-            int topItem = logList.CurrentTopItemIndex;
-            bool isAtEnd = (topItem + logList.NumDisplayedItems) >= (logList.ItemCount - 1);
-
-            base.UpdateContentLayout();
-
-            // Not past the end either way, which would leave room under the last line
-            logList.SetTopItem(isAtEnd ? logList.ItemCount : topItem);
-        }
-
         /// <summary>
-        /// Shows the lines, scrolled to the last. Call it again when they have changed: it keeps the list itself, so only this
-        /// thread may change it. The panel needs its size for this, so also call it when the panel is first shown.
+        /// Shows the lines, scrolled to the last. Call it again when they have changed: it then follows the end, unless the user
+        /// has scrolled away from it or is selecting lines. It keeps the list itself, so only this thread may change it.
         /// </summary>
-        public void ShowEnd(List<string> lines)
+        public void ShowLines(List<string> lines)
         {
-            // Reassigning the list updates the scroll bar for the new count
+            // Fewer lines: another run has started
+            bool isNewLog = (lines != logList.Items) || (lines.Count < shownLines);
+
+            shownLines = lines.Count;
+
+            if (!isNewLog)
+            {
+                logList.ItemsChanged();
+
+                return;
+            }
+
+            logList.ClearSelectedLines();
+
             logList.Items = lines;
 
-            logList.SetTopItem(lines.Count);
+            // At least one, as an empty log's end is its top: it wouldn't be followed
+            logList.SetTopItem(Math.Max(lines.Count, 1));
         }
     }
 }

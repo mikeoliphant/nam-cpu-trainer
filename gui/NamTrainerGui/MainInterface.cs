@@ -19,6 +19,9 @@ namespace NamTrainerGui
 
         const float LogoHeight = 96;
 
+        // Lines up the file rows' boxes
+        const float FileLabelWidth = 220;
+
         // The same for "Train" and "Stop", so nothing moves when it changes
         const float TrainButtonWidth = 100;
 
@@ -101,7 +104,7 @@ namespace NamTrainerGui
             graphPanel = new GraphPanel();
             logPanel = new LogPanel();
 
-            Children.Add(new SplitPanel(graphPanel, new Section(logPanel)));
+            Children.Add(new VerticalSplitPanel(graphPanel, new Section(logPanel)));
 
             ShowReady();
         }
@@ -148,10 +151,13 @@ namespace NamTrainerGui
             stack.Children.Add(trainerRow = new FileRow("Trainer:", options.TrainerPath, "nam-cpu-trainer", programExtension));
 
             // Captures are usually kept with the input
-            outputRow.DefaultFolder = delegate { return FileRow.FolderOf(inputRow.FilePath); };
+            outputRow.DefaultFolder = delegate { return Path.GetDirectoryName(inputRow.FilePath); };
 
             foreach (FileRow row in new[] { inputRow, outputRow, trainerRow })
+            {
+                row.LabelWidth = FileLabelWidth;
                 row.ChangedAction = PathsChanged;
+            }
 
             stack.Children.Add(optionsRow = new TrainingOptionsRow(options, new Dictionary<string, string>(options.Metadata), SaveOptions));
 
@@ -279,7 +285,7 @@ namespace NamTrainerGui
 
         void OpenFolder()
         {
-            string folder = FileRow.FolderOf(outputRow.FilePath);
+            string folder = Path.GetDirectoryName(outputRow.FilePath);
 
             if (!Directory.Exists(folder))
             {
@@ -301,7 +307,8 @@ namespace NamTrainerGui
 
         void ShowAbout()
         {
-            Layout.Current.ShowPopup(new AboutDialog(ProgramName, typeof(MainInterface).Assembly, "https://github.com/mikeoliphant/nam-cpu-trainer",
+            Layout.Current.ShowPopup(new AboutDialog(ProgramName, typeof(MainInterface).Assembly, "Copyright (c) 2026 Mike Oliphant",
+                "https://github.com/mikeoliphant/nam-cpu-trainer",
                 "Licensed under the GNU General Public License v3. It comes with no warranty."), closeOnOutsideClick: false, dimBehind: true);
         }
 
@@ -656,7 +663,7 @@ namespace NamTrainerGui
                 summaryPanel.SetElapsed(runner.Elapsed);
 
             if (changes.HasFlag(ETrainerChanges.Log))
-                logPanel.ShowEnd(runner.LogLines);
+                logPanel.ShowLines(runner.LogLines);
 
             if (!runner.IsRunning && (Environment.TickCount64 >= nextCheckTime))
             {
