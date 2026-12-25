@@ -968,19 +968,18 @@ static uint32_t TuneWeightGrad(A2IRTrainer<Channels>& trainer, A2GpuTrainer<Chan
 
 	const uint32_t defaultLimit = gpuTrainer.GetWeightGradSumLimit();
 
-	// The default first, then the lower limits that split the work differently
+	// The default first, then the other limits that split the work differently
 	std::vector<uint32_t> limits = { 0 };
-	uint32_t tile = gpugrad::WeightGradOutTile(Channels, Channels, defaultLimit);
+	std::vector<uint32_t> tiles = { gpugrad::WeightGradOutTile(Channels, Channels, defaultLimit) };
 
-	for (uint32_t limit : { 64u, 32u })
+	for (uint32_t limit : { 128u, 64u, 32u })
 	{
-		const uint32_t limitTile = gpugrad::WeightGradOutTile(Channels, Channels, limit);
+		const uint32_t tile = gpugrad::WeightGradOutTile(Channels, Channels, limit);
 
-		if ((limit < defaultLimit) && (limitTile != tile))
+		if (std::find(tiles.begin(), tiles.end(), tile) == tiles.end())
 		{
 			limits.push_back(limit);
-
-			tile = limitTile;
+			tiles.push_back(tile);
 		}
 	}
 
